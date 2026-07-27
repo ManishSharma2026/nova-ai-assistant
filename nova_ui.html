@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#04060b">
+<title>Nova</title>
+<style>
+:root{--accent:72,202,255;--alert:72,202,255;--bg:#04060b;
+ --panel:rgba(255,255,255,.035);--brd:rgba(255,255,255,.08);
+ --txt:#e8edf7;--muted:#78839a}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--txt);
+ font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;
+ height:100dvh;overflow:hidden;-webkit-font-smoothing:antialiased}
+
+.app{position:relative;height:100dvh;display:flex;flex-direction:column}
+.center{flex:1;display:flex;flex-direction:column;padding:14px;min-height:0;
+ position:relative;z-index:1}
+
+/* ── HUD overlay ──
+   Panels wrap around the reactor at angles rather than sitting in side
+   columns. The perspective rotateY is what sells it: axis-aligned rectangles
+   read as a web page, angled planes read as a heads-up display projected
+   into space. Pointer events are off on the layer and back on per panel, so
+   the orb underneath stays clickable. */
+.hud{position:absolute;inset:0;pointer-events:none;z-index:2;
+ perspective:1400px;overflow:hidden}
+.hp{position:absolute;pointer-events:auto;opacity:0;
+ transition:opacity .45s ease, transform .55s cubic-bezier(.22,.85,.26,1);
+ display:flex;gap:8px;align-items:stretch}
+.app[data-view="deep"] .hp{opacity:1}
+
+.hp-tl{top:5vh;left:2.5vw;transform:rotateY(19deg) rotateZ(-2.2deg) translateX(-40px)}
+.hp-bl{bottom:16vh;left:4vw;transform:rotateY(19deg) rotateZ(2deg) translateX(-40px)}
+.hp-tr{top:5vh;right:2.5vw;transform:rotateY(-19deg) rotateZ(2.2deg) translateX(40px)}
+.hp-br{bottom:16vh;right:4vw;transform:rotateY(-19deg) rotateZ(-2deg) translateX(40px)}
+.app[data-view="deep"] .hp-tl{transform:rotateY(19deg) rotateZ(-2.2deg);transition-delay:.06s}
+.app[data-view="deep"] .hp-bl{transform:rotateY(19deg) rotateZ(2deg);transition-delay:.16s}
+.app[data-view="deep"] .hp-tr{transform:rotateY(-19deg) rotateZ(2.2deg);transition-delay:.11s}
+.app[data-view="deep"] .hp-br{transform:rotateY(-19deg) rotateZ(-2deg);transition-delay:.21s}
+
+/* vertical spine label, as on SYSTEM DIAGNOSTICS / DSK STATUS */
+.spine{writing-mode:vertical-rl;text-orientation:mixed;font-size:8.5px;
+ letter-spacing:.32em;text-transform:uppercase;color:rgba(var(--accent),.75);
+ font-family:ui-monospace,Menlo,monospace;padding:8px 2px;
+ border-right:1px solid rgba(var(--accent),.28);white-space:nowrap}
+.hp-tr .spine,.hp-br .spine{order:2;border-right:0;
+ border-left:1px solid rgba(var(--accent),.28);transform:rotate(180deg)}
+.hpbody{display:flex;flex-direction:column;gap:9px;min-width:196px;max-width:250px}
+
+/* thin rule reaching from each panel toward the reactor */
+.hp::after{content:"";position:absolute;top:50%;width:6vw;height:1px;
+ background:linear-gradient(90deg,rgba(var(--accent),.45),rgba(var(--accent),0))}
+.hp-tl::after,.hp-bl::after{left:100%}
+.hp-tr::after,.hp-br::after{right:100%;
+ background:linear-gradient(270deg,rgba(var(--accent),.45),rgba(var(--accent),0))}
+
+@media(max-width:900px){
+  .hud{perspective:none}
+  .hp{position:static;transform:none!important;margin-bottom:10px}
+  .app[data-view="deep"] .hud{position:relative;inset:auto;padding:12px;
+   overflow-y:auto;display:flex;flex-direction:column}
+  .hp::after{display:none}
+  .spine{writing-mode:horizontal-tb;border:0;letter-spacing:.2em;padding:0}
+  .app[data-view="deep"] .center{display:none}
+}
+
+/* ── HUD panels ──
+   Cut corners, a hard accent edge, and monospace labels. The clip-path is
+   what does the work: rounded rectangles read as "app", angled cuts read as
+   instrumentation, and that is the whole difference between a dashboard and
+   a heads-up display. */
+.kicker{font-size:9px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;
+ color:rgba(var(--accent),.85);display:flex;align-items:center;gap:6px;
+ font-family:ui-monospace,Menlo,monospace;
+ border-bottom:1px solid rgba(var(--accent),.22);padding-bottom:6px}
+.card{background:linear-gradient(160deg,rgba(var(--accent),.07),rgba(255,255,255,.02));
+ padding:11px 12px;display:flex;flex-direction:column;gap:8px;position:relative;
+ clip-path:polygon(0 9px,9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%);
+ border-left:2px solid rgba(var(--accent),.55)}
+.card::after{content:"";position:absolute;right:0;top:0;width:22px;height:1px;
+ background:rgba(var(--accent),.5)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.blink{animation:bl 1.8s infinite}@keyframes bl{0%,100%{opacity:1}50%{opacity:.25}}
+.row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;
+ border-bottom:1px solid rgba(255,255,255,.045)}
+.row:last-child{border:0}
+.row .t{color:var(--muted);font-size:9.5px;min-width:60px;letter-spacing:.08em;
+ text-transform:uppercase;font-family:ui-monospace,Menlo,monospace}
+.row .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .v{font-family:ui-monospace,Menlo,monospace;font-size:10px;letter-spacing:.06em}
+
+/* segmented readout bars, as in the suit diagnostics panels */
+.bar{display:flex;gap:2px;height:9px;align-items:stretch;flex:1;max-width:78px}
+.bar i{flex:1;background:rgba(255,255,255,.09);border-radius:1px}
+.bar i.on{background:rgb(var(--accent));box-shadow:0 0 5px rgba(var(--accent),.7)}
+.bar i.warn{background:#f0a52e;box-shadow:0 0 5px rgba(240,165,46,.7)}
+.bar i.off{background:rgba(255,255,255,.07)}
+.stat{display:flex;align-items:baseline;gap:6px;font-family:ui-monospace,Menlo,monospace}
+.stat b{font-size:19px;font-weight:400;color:rgb(var(--accent));line-height:1}
+.stat span{font-size:9px;color:var(--muted);letter-spacing:.14em;text-transform:uppercase}
+.bigclock{font-family:ui-monospace,Menlo,monospace;font-size:30px;font-weight:300;
+ letter-spacing:.04em;color:rgb(var(--accent));line-height:1.05;
+ text-shadow:0 0 22px rgba(var(--accent),.45)}
+.wxline{display:flex;align-items:baseline;gap:7px;font-size:12px;color:var(--txt)}
+.wxline .deg{font-family:ui-monospace,Menlo,monospace;font-size:16px;color:rgb(var(--accent))}
+.wxsub{font-size:9.5px;color:var(--muted);font-family:ui-monospace,Menlo,monospace;
+ letter-spacing:.08em;text-transform:uppercase}
+/* vertical power cells, as on the suit diagnostics column */
+.cells{display:flex;gap:2px;height:14px;align-items:flex-end;flex:1;max-width:88px}
+.cells i{flex:1;background:rgba(255,255,255,.08);border-radius:1px;height:55%}
+.cells i.on{background:rgb(var(--accent));height:100%;
+ box-shadow:0 0 6px rgba(var(--accent),.75)}
+.cells i.low{background:#ff5c5c;height:100%;box-shadow:0 0 6px rgba(255,92,92,.75)}
+.cells i.mid{background:#f0a52e;height:100%;box-shadow:0 0 6px rgba(240,165,46,.7)}
+.devrow{display:flex;align-items:center;gap:8px;padding:5px 0;
+ border-bottom:1px solid rgba(255,255,255,.045)}
+.devrow:last-child{border:0}
+.devname{font-size:10px;font-family:ui-monospace,Menlo,monospace;letter-spacing:.08em;
+ text-transform:uppercase;color:var(--muted);min-width:56px;overflow:hidden;
+ text-overflow:ellipsis;white-space:nowrap}
+.devpct{font-family:ui-monospace,Menlo,monospace;font-size:11px;min-width:34px;text-align:right}
+.stale{opacity:.42}
+.skel{display:block;height:9px;border-radius:4px;background:linear-gradient(90deg,
+ rgba(255,255,255,.05) 25%,rgba(var(--accent),.16) 37%,rgba(255,255,255,.05) 63%);
+ background-size:400% 100%;animation:sh 1.25s ease infinite}
+@keyframes sh{0%{background-position:100% 0}100%{background-position:-100% 0}}
+
+.orbstage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;
+ padding:4px 0}
+/* Sized against BOTH axes so it fills whichever runs out first. The vh term
+   is what stops it overflowing the column on a short laptop screen; the px
+   cap stops it becoming absurd on an ultrawide. */
+.orbwrap{position:relative;flex:none;width:100%;max-width:min(900px,64vh);aspect-ratio:1;
+ display:flex;align-items:center;justify-content:center;
+ transition:max-width .55s cubic-bezier(.4,0,.2,1)}
+.app[data-view="deep"] .orbwrap{max-width:min(560px,50vh)}
+@media(max-width:820px){.orbwrap{max-width:min(400px,40vh)}}
+/* nothing in the log yet -> let the orb take the whole stage */
+.app.empty .orbwrap{max-width:min(980px,72vh)}
+canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.otxt{position:absolute;inset:0;z-index:2;display:grid;place-items:center;
+ text-align:center;pointer-events:none}
+.oname{grid-area:1/1;font-weight:200;letter-spacing:.28em;text-indent:.28em;
+ white-space:nowrap;color:#eaf7ff;font-size:30px;
+ text-shadow:0 0 30px rgba(var(--accent),.6),0 2px 22px rgba(0,0,0,.9)}
+.osub{grid-area:1/1;color:rgba(var(--alert),.92);white-space:nowrap;font-size:10px;
+ font-family:ui-monospace,Menlo,monospace;letter-spacing:.18em;transition:color .4s}
+.corebtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+ width:23.8%;aspect-ratio:1;border-radius:50%;background:transparent;border:0;
+ cursor:pointer;z-index:3;transition:box-shadow .3s}
+.corebtn:hover{box-shadow:0 0 0 1px rgba(var(--accent),.35),
+ inset 0 0 28px rgba(var(--accent),.10)}
+.app[data-view="deep"] .corebtn{box-shadow:0 0 0 1px rgba(var(--accent),.28)}
+
+#log{flex:none;max-height:26vh;overflow-y:auto;display:flex;flex-direction:column;
+ gap:7px;padding:4px 2px 10px;transition:max-height .5s}
+.app.empty #log{max-height:0;padding:0}
+.m{padding:9px 12px;border-radius:13px;max-width:84%;font-size:14px;
+ white-space:pre-wrap;word-wrap:break-word;animation:fi .3s ease}
+@keyframes fi{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.me{background:rgba(var(--accent),.15);color:#bfe9ff;align-self:flex-end;
+ border-bottom-right-radius:4px}
+.nv{background:rgba(255,255,255,.06);align-self:flex-start;border-bottom-left-radius:4px}
+.brief{background:linear-gradient(180deg,rgba(var(--accent),.13),rgba(var(--accent),.04));
+ border:1px solid rgba(var(--accent),.3);align-self:stretch;max-width:100%}
+.brief .k{font-size:9.5px;letter-spacing:.18em;color:rgb(var(--accent));
+ margin-bottom:5px;font-weight:700}
+.tool{font-size:10.5px;color:var(--muted);align-self:flex-start;padding-left:4px}
+
+.cmd{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.05);
+ border:1px solid rgba(var(--accent),.3);border-radius:14px;padding:9px 11px;
+ transition:.2s;flex:none}
+.cmd:focus-within{border-color:rgba(var(--accent),.65);
+ box-shadow:0 0 0 4px rgba(var(--accent),.09)}
+.cmd input{flex:1;background:none;border:0;outline:0;color:var(--txt);font:inherit;font-size:16px}
+.cmd input::placeholder{color:var(--muted)}
+.mic{width:32px;height:32px;border-radius:50%;flex:none;cursor:pointer;border:0;
+ background:rgba(var(--accent),.16);color:rgb(var(--accent));font-size:15px;
+ display:grid;place-items:center}
+.mic.rec{background:rgb(var(--accent));color:#000;animation:pl 1.2s infinite}
+@keyframes pl{0%,100%{box-shadow:0 0 0 0 rgba(var(--accent),.55)}
+ 50%{box-shadow:0 0 0 9px rgba(var(--accent),0)}}
+.hints{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;justify-content:center;flex:none}
+.hint{font-size:11px;color:var(--muted);background:rgba(255,255,255,.04);
+ border:1px solid var(--brd);border-radius:7px;padding:5px 9px;cursor:pointer}
+.hint:active{color:rgb(var(--accent))}
+.offline{position:fixed;top:0;left:0;right:0;background:#b45309;color:#fff;
+ font-size:12px;text-align:center;padding:6px;z-index:50;display:none}
+</style></head>
+<body>
+<div class="offline" id="off">Can't reach Nova — is the server running?</div>
+<div class="app" id="app" data-mode="boot" data-view="focus">
+
+  <div class="hud">
+    <div class="hp hp-tl">
+      <div class="spine">System &middot; Day</div>
+      <div class="hpbody">
+        <div class="card">
+          <!-- #age must be a SIBLING of #today: the script sets textContent on
+               #today, which would wipe any child node it contained. -->
+          <div class="kicker"><span id="today">Today</span>
+            <span id="age" style="margin-left:auto;font-size:8.5px;letter-spacing:.1em"></span>
+          </div>
+          <div id="clock" class="bigclock">--:--</div>
+          <div id="wx"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hp hp-bl">
+      <div class="spine">Power</div>
+      <div class="hpbody">
+        <div class="card"><div class="kicker">Devices</div><div id="devs"></div></div>
+      </div>
+    </div>
+
+    <div class="hp hp-tr">
+      <div class="spine">Queue</div>
+      <div class="hpbody">
+        <div class="card"><div class="kicker">Tasks</div><div id="tasks"></div></div>
+        <div class="card"><div class="kicker">Waiting &middot; Mac</div><div id="queue"></div></div>
+      </div>
+    </div>
+
+    <div class="hp hp-br">
+      <div class="spine">Cognition</div>
+      <div class="hpbody">
+        <div class="card"><div class="kicker">Brains</div><div id="prov"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col center">
+    <div class="orbstage"><div class="orbwrap">
+      <canvas class="orb" id="orb"></canvas>
+      <div class="otxt">
+        <div class="oname">NOVA</div>
+        <div class="osub" id="osub">CONNECTING</div>
+      </div>
+      <!-- The core is the control. Sized to match the drawn disc
+           (CORE 0.33 x RF 0.36 x 2 = 23.8% of the orb). -->
+      <button class="corebtn" id="corebtn" title="Show diagnostics"></button>
+    </div></div>
+
+    <div id="log"></div>
+
+    <div class="cmd">
+      <button class="mic" id="mic" title="Speak">&#127908;</button>
+      <input id="inp" placeholder="Ask Nova&hellip;" autocomplete="off" enterkeyhint="send">
+    </div>
+    <div class="hints">
+      <div class="hint" data-q="Plan my day">Plan my day</div>
+      <div class="hint" data-q="What am I forgetting?">What am I forgetting?</div>
+      <div class="hint" data-q="Who hasn't replied to my applications?">Follow-ups</div>
+      <div class="hint" id="deep">Deep dive</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const T = new URLSearchParams(location.search).get("t") || "";
+const $ = id => document.getElementById(id);
+const app = $("app"), log = $("log");
+let MODE = "boot", BOOT = 0, ONLINE = false, BUSY = false;
+
+const api = async (path, opts={}) => {
+  const sep = path.includes("?") ? "&" : "?";
+  const r = await fetch(path + sep + "t=" + encodeURIComponent(T), opts);
+  if (r.status === 401) throw new Error("unauthorised — check your token");
+  if (!r.ok) throw new Error("http " + r.status);
+  return r.json();
+};
+
+/* ── chat ─────────────────────────────────────────────── */
+function bubble(cls, txt){
+  const d = document.createElement("div");
+  d.className = "m " + cls; d.textContent = txt;
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  app.classList.remove("empty");     // log has content now, orb yields space
+  setTimeout(resize, 520);           // re-fit the canvas after the transition
+  return d;
+}
+function setMode(m){
+  MODE = m; app.dataset.mode = m;
+  const L = {idle:"", thinking:"WORKING", listening:"LISTENING", speaking:"RESPONDING"};
+  if (ONLINE) $("osub").textContent = L[m] ?? "";
+}
+
+async function ask(text){
+  if (!text.trim() || BUSY) return;
+  BUSY = true;
+  bubble("me", text);
+  setMode("thinking");
+  const wait = bubble("nv", "…");
+  try {
+    const j = await api("/ask", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({text})
+    });
+    wait.textContent = j.answer || j.error || "(no reply)";
+    if (j.tools?.length){
+      const t = document.createElement("div");
+      t.className = "tool"; t.textContent = "used: " + j.tools.join(", ");
+      log.appendChild(t);
+    }
+    setMode("speaking");
+    setTimeout(()=>setMode("idle"), 1400);
+    refresh();
+  } catch(e){
+    wait.textContent = "Couldn't reach Nova. " + e.message;
+    setMode("idle");
+  }
+  BUSY = false; log.scrollTop = log.scrollHeight;
+}
+
+$("inp").addEventListener("keydown", e => {
+  if (e.key === "Enter"){ const v = e.target.value; e.target.value = ""; ask(v); }
+});
+document.querySelectorAll(".hint[data-q]").forEach(h =>
+  h.onclick = () => ask(h.dataset.q));
+function toggleDeep(force){
+  const on = force ?? (app.dataset.view !== "deep");
+  app.dataset.view = on ? "deep" : "focus";
+  if (on) refresh();
+  setTimeout(resize, 580);
+}
+$("deep").onclick = () => toggleDeep();
+$("corebtn").onclick = () => toggleDeep();   // the orb itself is the control
+
+/* ── voice, where the browser supports it ─────────────── */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR){
+  const rec = new SR();
+  rec.lang = "en-US"; rec.interimResults = false;
+  let on = false;
+  $("mic").onclick = () => {
+    if (on){ rec.stop(); return; }
+    try { rec.start(); } catch(e){}
+  };
+  rec.onstart = () => { on = true; $("mic").classList.add("rec"); setMode("listening"); };
+  rec.onend   = () => { on = false; $("mic").classList.remove("rec");
+                        if (MODE === "listening") setMode("idle"); };
+  rec.onresult = e => ask(e.results[0][0].transcript);
+} else {
+  $("mic").style.display = "none";
+}
+
+/* ── live data ────────────────────────────────────────── */
+/* How long since data actually arrived. Without this a frozen HUD looks
+   identical to a live one, which is worse than showing nothing. */
+let lastOK = 0;
+function tickAge(){
+  const el = $("age"); if (!el) return;
+  if (!lastOK){ el.textContent = ""; return; }
+  const sec = Math.round((Date.now() - lastOK) / 1000);
+  el.textContent = sec < 45 ? "live"
+                 : sec < 3600 ? Math.round(sec/60) + "m ago"
+                 : Math.round(sec/3600) + "h ago";
+  el.style.color = sec < 60 ? "#4ade80" : sec < 300 ? "var(--muted)" : "#f0a52e";
+}
+setInterval(tickAge, 5000);
+
+function skel(el, n){
+  el.innerHTML = Array.from({length:n}, (_,i) =>
+    `<div class="row"><span class="skel" style="width:${45+(i*29)%45}%"></span></div>`).join("");
+}
+function rows(el, items, fmt){
+  el.innerHTML = items.length
+    ? items.map(fmt).join("")
+    : '<div class="row"><span class="n" style="color:var(--muted)">Nothing here</span></div>';
+}
+
+async function refresh(){
+  try {
+    const s = await api("/state");
+    $("off").style.display = "none";
+
+    const open = (s.tasks || "").replace(/^Open tasks:\s*/,"");
+    rows($("tasks"),
+      open && open !== "Nothing open." ? open.split(";").map(t=>t.trim()) : [],
+      t => `<div class="row"><span class="n">${t}</span></div>`);
+
+    rows($("queue"), s.queued || [],
+      q => `<div class="row"><span class="n">${q.tool}</span>` +
+           `<span class="v" style="color:#f0a52e">HOLD</span></div>`);
+
+    // Provider health as a segmented bar — the readout style from the suit
+    // diagnostics panel. Reads at a glance without needing to be parsed.
+    const seg = (n, cls) => Array.from({length:6},(_,i)=>
+      `<i class="${i<n?cls:'off'}"></i>`).join("");
+    rows($("prov"), s.providers || [], p => {
+      const lvl = p.dead ? 0 : p.healthy ? 6 : 2;
+      const cls = p.dead ? "off" : p.healthy ? "on" : "warn";
+      const label = p.dead ? "OFF" : p.healthy ? "OK"
+                  : Math.round(p.cooling_for/60) + "M";
+      return `<div class="row"><span class="t">${p.name}</span>` +
+             `<span class="bar">${seg(lvl,cls)}</span>` +
+             `<span class="v" style="color:${p.dead?'#64748b':p.healthy?'#4ade80':'#f0a52e'}">${label}</span></div>`;
+    });
+
+    lastOK = Date.now();
+    tickAge();
+
+    // weather
+    const w = s.weather || {};
+    $("wx").innerHTML = w.temp !== undefined
+      ? `<div class="wxline"><span class="deg">${w.temp}&deg;${w.unit}</span>` +
+        `<span>${w.text}</span></div>` +
+        `<div class="wxsub">H ${w.high} &middot; L ${w.low}` +
+        (w.rain_chance >= 20 ? ` &middot; ${w.rain_chance}% rain` : "") + `</div>`
+      : `<div class="wxsub">weather unavailable</div>`;
+
+    // Power cells, suit-diagnostics style. Colour is by charge level, and a
+    // device that has stopped checking in fades out rather than lying about
+    // a level from an hour ago.
+    const cells = (lvl, charging) => {
+      const n = Math.round(lvl / 10);
+      const cls = charging ? "on" : lvl <= 20 ? "low" : lvl <= 45 ? "mid" : "on";
+      return Array.from({length:10},(_,i)=>`<i class="${i<n?cls:''}"></i>`).join("");
+    };
+    const devs = s.devices || [];
+    $("devs").innerHTML = devs.length ? devs.map(dv =>
+      `<div class="devrow ${dv.online?'':'stale'}">` +
+      `<span class="devname" title="${dv.name}">${dv.name}</span>` +
+      `<span class="cells">${cells(dv.level, dv.charging)}</span>` +
+      `<span class="devpct" style="color:${dv.charging?'#4ade80':dv.level<=20?'#ff5c5c':'var(--txt)'}">` +
+      `${dv.level}%${dv.charging?'&#9889;':''}</span></div>`).join("")
+      : `<div class="wxsub">no devices reporting</div>`;
+
+    // alert colour follows real state, same rule as the prototype
+    const overdue = (s.queued||[]).length > 0;
+    document.documentElement.style.setProperty("--alert",
+      overdue ? "255,176,52" : "72,202,255");
+  } catch(e){
+    $("off").style.display = "block";
+  }
+}
+
+async function loadBriefs(){
+  try {
+    const j = await api("/briefs?unread=true");
+    (j.briefs||[]).reverse().forEach(b => {
+      const d = document.createElement("div");
+      d.className = "m brief";
+      d.innerHTML = `<div class="k">${b.kind.toUpperCase()}</div>`;
+      const p = document.createElement("div"); p.textContent = b.text;
+      d.appendChild(p); log.appendChild(d);
+    });
+    if ((j.briefs||[]).length)
+      api("/briefs/read", {method:"POST", headers:{"Content-Type":"application/json"},
+                           body:"{}"}).catch(()=>{});
+  } catch(e){}
+}
+
+$("today").textContent = "Today · " +
+  new Date().toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"});
+
+function tickClock(){
+  const d = new Date();
+  let h = d.getHours() % 12; if (!h) h = 12;
+  $("clock").textContent = h + ":" + String(d.getMinutes()).padStart(2,"0");
+}
+tickClock(); setInterval(tickClock, 10000);
+
+/* ── keeping the HUD honest ──
+   Browsers throttle timers in background tabs, so a dashboard left open on a
+   second monitor quietly goes stale. Rather than polling harder (which just
+   burns battery while you are not looking), stop polling when hidden and
+   refresh the instant you come back. */
+let pollTimer = null;
+function startPolling(){
+  stopPolling();
+  pollTimer = setInterval(refresh, 20000);
+}
+function stopPolling(){
+  if (pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden){ stopPolling(); }
+  else { refresh(); startPolling(); }
+});
+addEventListener("focus", () => { if (!document.hidden) refresh(); });
+// waking from sleep fires neither reliably, so catch a jumped clock too
+let lastTick = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  if (now - lastTick > 90000) refresh();   // machine was asleep
+  lastTick = now;
+}, 30000);
+startPolling();
+
+/* ══ ORB ══ */
+const cv=$("orb"), ctx=cv.getContext("2d");
+const DPR=Math.min(devicePixelRatio||1,2), TAU=Math.PI*2;
+const CORE=0.33, RF=0.36;
+let t=0,P=[],TRACKS=[],PULSES=[],LAST_PULSE=0;
+const sprite=document.createElement("canvas");
+const RGB=[72,202,255];
+const NODES=[{r:.64,a:0,sp:.115,len:.42,sz:3.4},{r:.755,a:2.3,sp:-.082,len:.30,sz:2.6},
+             {r:.52,a:4.1,sp:.14,len:.26,sz:2.2},{r:.915,a:1.2,sp:-.058,len:.20,sz:2.0}];
+const rnd=(a,b)=>a+Math.random()*(b-a);
+
+function buildSprite(){
+  const S=26; sprite.width=sprite.height=S;
+  const s=sprite.getContext("2d"), h=S/2;
+  const g=s.createRadialGradient(h,h,0,h,h,h);
+  g.addColorStop(0,"rgba(236,251,255,1)");
+  g.addColorStop(.18,`rgba(${RGB},.92)`);
+  g.addColorStop(.55,`rgba(${RGB},.22)`);
+  g.addColorStop(1,`rgba(${RGB},0)`);
+  s.fillStyle=g; s.fillRect(0,0,S,S);
+}
+function seedTracks(){
+  TRACKS=[{r:.955,n:22,th:6.5,a0:.010,a1:.052,sp:.030,al:.30},
+          {r:.870,n:30,th:4.5,a0:.006,a1:.030,sp:-.048,al:.42},
+          {r:.690,n:38,th:9.0,a0:.005,a1:.026,sp:.075,al:.60},
+          {r:.585,n:52,th:5.5,a0:.004,a1:.016,sp:-.105,al:.80},
+          {r:.470,n:30,th:11.,a0:.008,a1:.038,sp:.062,al:.52},
+          {r:.415,n:24,th:6.0,a0:.006,a1:.024,sp:-.088,al:.44}]
+    .map(s=>({...s,blocks:Array.from({length:s.n},()=>({
+      a:Math.random()*TAU,w:rnd(s.a0,s.a1),
+      b:Math.random()<.24?1:rnd(.30,.72),accent:Math.random()<.07}))}));
+  P=[];
+  const bands=[.955,.870,.690,.585,.470,.415];
+  for(let i=0;i<520;i++) P.push({th:Math.random()*TAU,inc:rnd(-1.15,1.15),
+    f:bands[Math.floor(Math.random()*bands.length)]+rnd(-.02,.02),
+    s:rnd(.8,2.4),ph:Math.random()*TAU,
+    sp:rnd(.0006,.0022)*(Math.random()>.5?1:-1),born:Math.random()*.42});
+}
+function resize(){
+  const p=cv.parentElement; if(!p) return;
+  const r=p.getBoundingClientRect();
+  const w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+  fitText();
+}
+function fitText(){
+  const p=cv.parentElement; if(!p) return;
+  const box=p.getBoundingClientRect(), orb=Math.min(box.width,box.height);
+  if(!orb) return;
+  const coreR=orb*RF*CORE, inner=coreR*Math.SQRT2*.92;
+  const name=document.querySelector(".oname"), sub=$("osub");
+  let ns=Math.max(10,coreR*.40), ss=Math.max(6.5,coreR*.107);
+  name.style.fontSize=ns+"px"; sub.style.fontSize=ss+"px";
+  let g=0; while(name.scrollWidth>inner&&g++<60){ns*=.94;name.style.fontSize=ns+"px";}
+  g=0;     while(sub.scrollWidth>inner&&g++<60){ss*=.94;sub.style.fontSize=ss+"px";}
+  sub.style.transform=`translateY(${ns*0.82}px)`;
+}
+const POW={boot:1,idle:1.25,listening:1.9,thinking:2.15,speaking:2.4};
+const ease=x=>1-Math.pow(1-x,3);
+
+function frame(){
+  const W=cv.width,H=cv.height;
+  if(!W||!H){requestAnimationFrame(frame);return;}
+  const rgb=RGB.join(","), cx=W/2, cy=H/2, MIN=Math.min(W,H);
+
+  if(!ONLINE){
+    BOOT+=.0098;
+    const steps=[[0,"CONNECTING"],[.3,"LOADING MEMORY"],[.62,"SYNCING"],[.86,"READY"]];
+    let lbl=""; steps.forEach(([at,s])=>{if(BOOT>=at) lbl=s;});
+    if($("osub").textContent!==lbl){$("osub").textContent=lbl;fitText();}
+    if(BOOT>=1){BOOT=1;ONLINE=true;setMode("idle");
+      $("osub").textContent="";fitText();loadBriefs();refresh();}
+  }
+  const bp=ease(Math.min(BOOT,1));
+  const pulse=MODE==="listening"?1+Math.sin(t*4.5)*.045
+            :MODE==="speaking"?1+Math.sin(t*9.5)*.06
+            :MODE==="thinking"?1+Math.sin(t*2.8)*.032
+            :1+Math.sin(t*1.3)*.015;
+  const maxR=MIN*RF*pulse, mult=(POW[MODE]||1.25)*(ONLINE?1:.5+bp*.5);
+  const FOC=2.35*maxR;
+
+  ctx.clearRect(0,0,W,H);
+  ctx.globalCompositeOperation="lighter";
+
+  const glowR=MIN*.49;
+  const bg=ctx.createRadialGradient(cx,cy,0,cx,cy,glowR);
+  bg.addColorStop(0,`rgba(${rgb},${.16*mult*bp})`);
+  bg.addColorStop(.30,`rgba(${rgb},${.07*mult*bp})`);
+  bg.addColorStop(.68,`rgba(${rgb},${.02*mult*bp})`);
+  bg.addColorStop(1,`rgba(${rgb},0)`);
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+  TRACKS.forEach((T2,ti)=>{
+    const lp=ONLINE?1:Math.max(0,Math.min(1,(BOOT-ti*.075)/.20));
+    if(lp<=0)return;
+    const e=ease(lp), rad=maxR*T2.r*(.52+.48*e);
+    ctx.lineWidth=T2.th*DPR*.5;
+    T2.blocks.forEach(b=>{
+      const a=b.a+t*T2.sp, al=T2.al*b.b*e*Math.min(mult*.85,1.6);
+      ctx.strokeStyle=b.accent?`rgba(255,255,255,${al*.9})`:`rgba(${rgb},${al})`;
+      ctx.beginPath();ctx.arc(cx,cy,rad,a,a+b.w);ctx.stroke();
+    });
+  });
+
+  [[1,.16],[.915,.10],[.755,.22],[.520,.14],[.372,.18]].forEach(([f,o],i)=>{
+    const lp=ONLINE?1:Math.max(0,Math.min(1,(BOOT-i*.06)/.22));
+    if(lp<=0)return;
+    const e=ease(lp);
+    ctx.strokeStyle=`rgba(${rgb},${o*e*mult*.8})`; ctx.lineWidth=DPR;
+    ctx.beginPath();ctx.arc(cx,cy,maxR*f*(.52+.48*e),0,TAU);ctx.stroke();
+  });
+
+  if(bp>.22){
+    const sr=maxR*.64;
+    ctx.strokeStyle=`rgba(${rgb},${.14*bp*mult})`; ctx.lineWidth=13*DPR;
+    ctx.beginPath();ctx.arc(cx,cy,sr,0,TAU);ctx.stroke();
+    ctx.strokeStyle=`rgba(${rgb},${Math.min(.95*bp*mult,1)})`; ctx.lineWidth=2.6*DPR;
+    ctx.beginPath();ctx.arc(cx,cy,sr,0,TAU);ctx.stroke();
+  }
+
+  if(bp>.20){
+    const tr=maxR*1.075;
+    ctx.strokeStyle=`rgba(${rgb},${.30*bp})`; ctx.lineWidth=DPR; ctx.beginPath();
+    for(let k=0;k<96;k++){
+      const a=(k/96)*TAU+t*.03, L=(k%8===0?11:4)*DPR, c=Math.cos(a), s=Math.sin(a);
+      ctx.moveTo(cx+c*tr,cy+s*tr); ctx.lineTo(cx+c*(tr+L),cy+s*(tr+L));
+    }
+    ctx.stroke();
+  }
+
+  if(bp>.34){
+    ctx.lineCap="round";
+    for(let q=0;q<4;q++){
+      const mid=q*(TAU/4)+Math.PI/4-t*.024, bR=maxR*1.155;
+      ctx.strokeStyle=`rgba(255,255,255,${.34*bp})`; ctx.lineWidth=2.2*DPR;
+      ctx.beginPath();ctx.arc(cx,cy,bR,mid-.30,mid+.30);ctx.stroke();
+      [mid-.30,mid+.30].forEach(a=>{
+        const c=Math.cos(a),s=Math.sin(a),L=7*DPR;
+        ctx.beginPath();ctx.moveTo(cx+c*(bR-L),cy+s*(bR-L));
+        ctx.lineTo(cx+c*(bR+L),cy+s*(bR+L));ctx.stroke();
+      });
+    }
+    ctx.lineCap="butt";
+  }
+
+  if(bp>.12){
+    const a=t*(ONLINE?.55:2.4), ex=cx+Math.cos(a)*maxR*.68, ey=cy+Math.sin(a)*maxR*.68;
+    const g=ctx.createLinearGradient(cx,cy,ex,ey);
+    g.addColorStop(0,`rgba(${rgb},0)`); g.addColorStop(1,`rgba(${rgb},${.32*bp})`);
+    ctx.strokeStyle=g; ctx.lineWidth=2*DPR;
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(ex,ey);ctx.stroke();
+  }
+
+  if(ONLINE&&t-LAST_PULSE>2.2){PULSES.push({p:0});LAST_PULSE=t;}
+  for(let i=PULSES.length-1;i>=0;i--){
+    const U=PULSES[i]; U.p+=.0055;
+    if(U.p>=1){PULSES.splice(i,1);continue;}
+    ctx.strokeStyle=`rgba(${rgb},${(1-U.p)*.30})`; ctx.lineWidth=(1.6-U.p)*DPR;
+    ctx.beginPath();ctx.arc(cx,cy,maxR*(.34+U.p*.86),0,TAU);ctx.stroke();
+  }
+
+  if(bp>.45) NODES.forEach(N=>{
+    N.a+=N.sp*.016*(MODE==="thinking"||MODE==="speaking"?2.1:1);
+    const nr=maxR*N.r;
+    const tx=cx+Math.cos(N.a)*nr, ty=cy+Math.sin(N.a)*nr;
+    const hx=cx+Math.cos(N.a-N.len)*nr, hy=cy+Math.sin(N.a-N.len)*nr;
+    const g=ctx.createLinearGradient(hx,hy,tx,ty);
+    g.addColorStop(0,`rgba(${rgb},0)`); g.addColorStop(1,`rgba(${rgb},${.75*bp})`);
+    ctx.strokeStyle=g; ctx.lineWidth=2.2*DPR; ctx.lineCap="round";
+    ctx.beginPath();ctx.arc(cx,cy,nr,N.a-N.len,N.a);ctx.stroke(); ctx.lineCap="butt";
+    const z=N.sz*DPR*3.2;
+    ctx.globalAlpha=bp; ctx.drawImage(sprite,tx-z/2,ty-z/2,z,z); ctx.globalAlpha=1;
+  });
+
+  /* ══ real depth ══
+     Everything below is drawn in three passes: what is BEHIND the core, then
+     the core itself, then what is IN FRONT. That ordering is what produces
+     occlusion — rings and particles visibly pass behind the core and come
+     out the other side. Shading alone never reads as 3D; things disappearing
+     behind other things does, instantly. */
+
+  const ms=MODE==="thinking"?2:MODE==="speaking"?2.4:MODE==="listening"?1.7:1;
+  const yaw=t*.16*(ONLINE?1:2), cY=Math.cos(yaw), sY=Math.sin(yaw);
+  const coreR=maxR*CORE*(ONLINE?1:bp);
+
+  // project a point on an inclined circle, after rotating the whole system
+  const project=(rad,th,inc)=>{
+    const ci=Math.cos(inc), si=Math.sin(inc);
+    const x0=rad*Math.cos(th), y0=rad*Math.sin(th)*ci, z0=rad*Math.sin(th)*si;
+    const xr=x0*cY+z0*sY, zr=-x0*sY+z0*cY, pe=FOC/(FOC-zr);
+    return {x:cx+xr*pe, y:cy+y0*pe, z:zr, pe};
+  };
+
+  function particles(front){
+    P.forEach(p=>{
+      const lp=ONLINE?1:Math.max(0,Math.min(1,(BOOT-p.born)/.38));
+      if(lp<=0)return;
+      const e=ease(lp);
+      if(front) p.th+=p.sp*ms*(ONLINE?1:2.2);   // advance once, on the first pass
+      const rr=p.f*maxR*(2.2-1.2*e)+Math.sin(t*2.4+p.ph)*(MODE==="speaking"?5:2);
+      const q=project(rr,p.th,p.inc);
+      if(q.pe<=0)return;
+      if((q.z>=0)!==front) return;
+      const d=Math.max(0,Math.min(1,(q.z/maxR+1)/2));
+      const fl=.34+.66*Math.abs(Math.sin(t*2.1+p.ph)), z=p.s*DPR*3.2*q.pe;
+      ctx.globalAlpha=Math.min(1,fl*e*(.22+.78*d));
+      ctx.drawImage(sprite,q.x-z/2,q.y-z/2,z,z);
+    });
+    ctx.globalAlpha=1;
+  }
+
+  particles(false);      // dust behind the core
+
+  // ── the core, which everything above is now hidden by ──
+  ctx.globalCompositeOperation="source-over";
+  if(coreR>1){
+    const cg=ctx.createRadialGradient(cx,cy,0,cx,cy,coreR);
+    cg.addColorStop(0,"rgba(6,10,18,.99)");
+    cg.addColorStop(.80,"rgba(6,10,18,.97)");
+    cg.addColorStop(1,"rgba(6,10,18,.72)");
+    ctx.fillStyle=cg; ctx.beginPath();ctx.arc(cx,cy,coreR,0,TAU);ctx.fill();
+    ctx.globalCompositeOperation="lighter";
+    ctx.strokeStyle=`rgba(${rgb},${.75*bp})`; ctx.lineWidth=1.5*DPR;
+    ctx.beginPath();ctx.arc(cx,cy,coreR,0,TAU);ctx.stroke();
+  }
+
+  ctx.globalCompositeOperation="lighter";
+  particles(true);       // dust in front of it
+
+  ctx.globalCompositeOperation="source-over";
+  t+=.007; requestAnimationFrame(frame);
+}
+
+if(window.ResizeObserver) new ResizeObserver(resize).observe(cv.parentElement);
+addEventListener("resize",resize);
+// Start with nothing in the log, so the orb gets the whole screen until you
+// actually say something.
+if (!log.children.length) app.classList.add("empty");
+
+buildSprite(); seedTracks(); resize(); frame();
+</script>
+</body></html>

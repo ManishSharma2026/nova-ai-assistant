@@ -1,0 +1,21 @@
+# Nova v1 — core
+google-genai>=1.0.0          # Gemini brain (tool calling)
+openwakeword>=0.6.0          # always-listening wake word, ~1% CPU
+openai-whisper               # speech to text
+TTS                          # Coqui voice output
+sounddevice
+numpy
+scipy
+requests
+
+# phone / anywhere access
+fastapi
+uvicorn
+
+# Google: Calendar, Sheets (job tracker), Gmail (read + draft)
+google-auth
+google-auth-oauthlib
+google-api-python-client
+
+# optional: faster STT (drop-in, ~4x quicker than openai-whisper on CPU)
+# faster-whisper

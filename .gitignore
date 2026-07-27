@@ -5,3 +5,35 @@ __pycache__/
 temp.wav
 *.wav
 .env
+
+# Google OAuth secrets - never commit these
+credentials.json
+token.json
+*.credentials.json
+client_secret*.json
+
+# Local runtime state
+nova-dashboard/public/nova-status.json
+nova-dashboard/public/nova-agenda.json
+
+# ── YOUR DATA ──
+# Everything Nova learns and records. None of this is secret in the "leaked
+# credential" sense, but nova_persona.md and nova_memory.json are your actual
+# life — where you live, your goals, your family, your schedule. Keep them
+# local. The code is the portfolio piece; the contents are not.
+nova_memory.json
+nova_persona.md
+nova_tasks.json
+nova_devices.json
+nova_briefs.json
+nova_queue.json
+nova_data.json
+nova.db
+nova.db-journal
+nova.db-wal
+nova.db-shm
+
+# scratch
+trial/
+temp.wav
+__pycache__/

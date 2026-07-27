@@ -1,0 +1,1224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova v2 — UI Prototype</title>
+<style>
+:root{
+  /* single palette — ice cyan, the arc-reactor register from the reference.
+     Cool hues read as "engineered"; the warm gold read as decorative. */
+  --accent:72,202,255;
+  --alert:72,202,255;      /* set by state; identity accent never changes */
+  --bg:#04060b;
+  --panel:rgba(255,255,255,.035);
+  --brd:rgba(255,255,255,.08);
+  --txt:#e8edf7;
+  --muted:#78839a;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;
+  min-height:100vh;padding:22px;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1240px;margin:0 auto}
+
+.proto{display:flex;align-items:center;gap:13px;flex-wrap:wrap;
+  padding:11px 15px;margin-bottom:18px;
+  background:var(--panel);border:1px solid var(--brd);border-radius:12px}
+.proto h1{font-size:12px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.seg{display:flex;gap:2px;background:rgba(0,0,0,.45);padding:3px;border-radius:8px}
+.seg button{background:none;border:0;color:var(--muted);font:inherit;font-size:12px;
+  font-weight:600;padding:6px 13px;border-radius:6px;cursor:pointer;transition:.15s}
+.seg button.on{background:rgba(var(--accent),.16);color:rgb(var(--accent))}
+.sp{flex:1}
+.replay{background:rgba(var(--accent),.14);border:1px solid rgba(var(--accent),.3);
+  color:rgb(var(--accent));font:inherit;font-size:11.5px;font-weight:600;
+  padding:6px 13px;border-radius:8px;cursor:pointer}
+.replay:hover{background:rgba(var(--accent),.24)}
+
+.stage{border:1px solid var(--brd);border-radius:18px;overflow:hidden;
+  background:#05070d;margin:0 auto;transition:max-width .35s}
+.stage.desktop{max-width:1240px}
+.stage.mobile{max-width:390px}
+
+/* ── focus by default; rails slide in only for a deep dive ── */
+.app{display:grid;grid-template-columns:0 1fr 0;gap:0;min-height:730px;
+  transition:grid-template-columns .55s cubic-bezier(.4,0,.2,1)}
+.app[data-view="deep"]{grid-template-columns:258px 1fr 288px;gap:1px;background:var(--brd)}
+.stage.mobile .app,.stage.mobile .app[data-view="deep"]{grid-template-columns:1fr}
+.col{background:#05070d;display:flex;flex-direction:column;gap:13px;overflow:hidden}
+.center{padding:18px}
+
+/* Rail content sits in a FIXED-WIDTH inner box. The grid column animates
+   0 -> full, revealing it like a curtain, instead of resizing the content
+   every frame (which is what made the panels look like they were
+   collapsing rather than opening). */
+.rail{padding:0;overflow:hidden;pointer-events:none}
+.app[data-view="deep"] .rail{pointer-events:auto}
+.railin{width:258px;padding:17px;display:flex;flex-direction:column;gap:13px;flex:none}
+.rail-r .railin{width:288px}
+
+/* staggered entrance, sliding from the edge each rail lives on */
+.railin > *{opacity:0;transition:opacity .40s ease,transform .45s cubic-bezier(.22,.85,.26,1)}
+.rail-l .railin > *{transform:translateX(-22px)}
+.rail-r .railin > *{transform:translateX(22px)}
+.app[data-view="deep"] .railin > *{opacity:1;transform:none}
+.app[data-view="deep"] .railin > *:nth-child(1){transition-delay:.16s}
+.app[data-view="deep"] .railin > *:nth-child(2){transition-delay:.24s}
+.app[data-view="deep"] .railin > *:nth-child(3){transition-delay:.32s}
+.stage.mobile .rail{display:none}
+.mstack{display:none;flex-direction:column;gap:13px}
+.stage.mobile .app[data-view="deep"] .mstack{display:flex}
+
+.log,.cmdwrap{opacity:0;transition:opacity .7s}
+.app.online .log,.app.online .cmdwrap{opacity:1}
+
+.kicker{font-size:10px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  color:var(--muted);display:flex;align-items:center;gap:7px}
+.card{background:var(--panel);border:1px solid var(--brd);border-radius:12px;
+  padding:13px;display:flex;flex-direction:column;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;
+  padding:3px 9px;border-radius:999px;background:rgba(var(--accent),.13);color:rgb(var(--accent))}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.blink{animation:bl 1.7s infinite}
+@keyframes bl{0%,100%{opacity:1}50%{opacity:.25}}
+
+/* ── orb ── */
+.orbstage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:4px 0}
+/* sized against viewport height too, so it fills the space without
+   overflowing the column on short screens */
+.orbwrap{position:relative;flex:none;width:100%;max-width:min(780px,64vh);aspect-ratio:1;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  transition:max-width .55s cubic-bezier(.4,0,.2,1)}
+.app[data-view="deep"] .orbwrap{max-width:min(520px,52vh)}
+.stage.mobile .orbwrap{max-width:min(360px,44vh)}
+.stage.mobile .app[data-view="deep"] .orbwrap{max-width:min(300px,36vh)}
+canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+/* Text lives inside the core disc. Width and type scale are set by
+   fitText() from the measured core radius, so nothing can ever spill
+   outside the circle at any orb size. */
+/* NOVA and the status line share one grid cell, so both are centred on the
+   orb's exact midpoint. The status line is then nudged down by a transform
+   — a transform doesn't affect layout, so an empty status line can never
+   shift NOVA off centre. */
+.otxt{position:absolute;inset:0;z-index:2;display:grid;place-items:center;
+  text-align:center;pointer-events:none}
+.oname{grid-area:1/1;font-weight:200;letter-spacing:.28em;text-indent:.28em;
+  white-space:nowrap;color:#eaf7ff;
+  text-shadow:0 0 30px rgba(var(--accent),.6),0 2px 22px rgba(0,0,0,.9);
+  font-size:34px}
+.osub{grid-area:1/1;color:rgba(var(--alert),.92);white-space:nowrap;
+  transition:color .4s ease;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;
+  font-size:10px}
+
+.cmd{display:flex;align-items:center;gap:9px;background:rgba(255,255,255,.05);
+  border:1px solid rgba(var(--accent),.3);border-radius:14px;padding:9px 11px;transition:.2s}
+.cmd:focus-within{border-color:rgba(var(--accent),.62);box-shadow:0 0 0 4px rgba(var(--accent),.09)}
+.cmd input{flex:1;background:none;border:0;outline:0;color:var(--txt);font:inherit}
+.cmd input::placeholder{color:var(--muted)}
+.mic{width:33px;height:33px;border-radius:50%;flex:none;cursor:pointer;border:0;
+  background:rgba(var(--accent),.16);color:rgb(var(--accent));font-size:14px;
+  display:grid;place-items:center;transition:.15s}
+.mic:hover{background:rgba(var(--accent),.3)}
+.mic.rec{background:rgb(var(--accent));color:#000;animation:pl 1.2s infinite}
+@keyframes pl{0%,100%{box-shadow:0 0 0 0 rgba(var(--accent),.55)}50%{box-shadow:0 0 0 9px rgba(var(--accent),0)}}
+.hints{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px;justify-content:center}
+.hint{font-size:11px;color:var(--muted);background:rgba(255,255,255,.04);
+  border:1px solid var(--brd);border-radius:7px;padding:5px 9px;cursor:pointer;transition:.15s}
+.hint:hover{color:rgb(var(--accent));border-color:rgba(var(--accent),.35)}
+.hint.deep{color:rgba(var(--accent),.85);border-color:rgba(var(--accent),.28)}
+
+.row{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12.8px;
+  border-bottom:1px solid rgba(255,255,255,.04)}
+.row:last-child{border:0}
+.row .t{color:var(--muted);font-variant-numeric:tabular-nums;font-size:11.2px;min-width:50px}
+.row .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.now,.row.now .t{color:rgb(var(--accent))}
+.chk{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--muted);flex:none;
+  cursor:pointer;display:grid;place-items:center;font-size:10px;color:transparent}
+.chk.done{background:rgb(var(--accent));border-color:rgb(var(--accent));color:#000}
+.row.done .n{text-decoration:line-through;color:var(--muted)}
+
+.log{display:flex;flex-direction:column;gap:7px;font-size:12.5px;
+  min-height:58px;max-height:118px;overflow:auto;flex:none}
+.msg{padding:7px 11px;border-radius:9px;max-width:78%}
+.msg.me{background:rgba(var(--accent),.15);align-self:flex-end;color:#bfe9ff}
+.msg.nv{background:rgba(255,255,255,.05);align-self:flex-start}
+
+.mem{border:1px solid rgba(var(--accent),.3);
+  background:linear-gradient(180deg,rgba(var(--accent),.08),transparent);
+  border-radius:11px;padding:12px;display:flex;flex-direction:column;gap:10px;animation:sl .3s}
+@keyframes sl{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.mem .q{font-size:12.5px;line-height:1.5}
+.mem .old{font-size:11.5px;color:var(--muted);text-decoration:line-through}
+.mem .new{font-size:11.5px;color:#a7f3d0}
+.btns{display:flex;gap:6px}
+.btn{flex:1;padding:7px;border-radius:8px;border:1px solid var(--brd);
+  background:rgba(255,255,255,.05);color:var(--txt);font:inherit;font-size:11.5px;
+  font-weight:600;cursor:pointer;transition:.15s}
+.btn:hover{background:rgba(255,255,255,.1)}
+.btn.go{background:rgb(var(--accent));color:#000;border-color:transparent}
+/* shimmer placeholders — the panels show their shape first, then fill.
+   In the real build this is the Firestore round-trip. */
+.skel{display:block;height:10px;border-radius:4px;
+  background:linear-gradient(90deg,rgba(255,255,255,.05) 25%,
+    rgba(var(--accent),.16) 37%,rgba(255,255,255,.05) 63%);
+  background-size:400% 100%;animation:sh 1.25s ease infinite}
+@keyframes sh{0%{background-position:100% 0}100%{background-position:-100% 0}}
+.fadein{animation:fi .34s ease}
+@keyframes fi{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+/* ── ambient mode: everything recedes except the orb ── */
+.app.ambient .rail,.app.ambient .log,.app.ambient .cmdwrap,.app.ambient .mstack,
+.app.ambient #slot{opacity:0!important;pointer-events:none!important;
+  transition:opacity .9s ease}
+.app.ambient .orbwrap{max-width:min(880px,74vh)}
+.app.ambient{background:#020409}
+.kbd{font:inherit;font-size:10px;font-family:ui-monospace,Menlo,monospace;
+  border:1px solid var(--brd);border-radius:4px;padding:1px 5px;color:var(--muted)}
+.foot{font-size:11px;color:var(--muted);text-align:center;margin-top:16px;line-height:1.75}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="proto">
+    <h1>Nova v2</h1>
+    <div class="seg" id="dev">
+      <button data-d="desktop" class="on">Desktop</button>
+      <button data-d="mobile">Phone</button>
+    </div>
+    <div class="seg" id="modeseg">
+      <button data-m="standby" class="on">Idle</button>
+      <button data-m="listening">Listening</button>
+      <button data-m="thinking">Thinking</button>
+      <button data-m="speaking">Speaking</button>
+    </div>
+    <div class="seg" id="stateseg">
+      <button data-s="clear" class="on">Clear</button>
+      <button data-s="attention">Attention</button>
+      <button data-s="urgent">Urgent</button>
+    </div>
+    <button class="replay" id="replay">&#9654; Boot</button>
+    <button class="replay" id="amb">Ambient</button>
+    <div class="sp"></div>
+  </div>
+
+  <div class="stage desktop" id="stage">
+    <div class="app" id="app" data-mode="boot" data-view="focus">
+
+      <div class="col rail rail-l">
+        <div class="railin">
+          <div class="kicker">Today &middot; Sat Jul 25</div>
+          <div class="card"><div class="kicker">Schedule</div><div id="sched"></div></div>
+          <div class="card"><div class="kicker">Top 3</div><div id="tasks"></div></div>
+        </div>
+      </div>
+
+      <div class="col center">
+        <div class="orbstage">
+          <div class="orbwrap">
+            <canvas class="orb" id="orb"></canvas>
+            <div class="otxt">
+              <div class="oname">NOVA</div>
+              <div class="osub" id="osub">INITIALIZING</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="log" id="log"></div>
+
+        <div class="mstack">
+          <div class="card"><div class="kicker">Today</div><div id="schedM"></div></div>
+          <div class="card"><div class="kicker">Memory</div><div id="memM"></div></div>
+        </div>
+
+        <div id="slot"></div>
+
+        <div class="cmdwrap">
+          <div class="cmd">
+            <button class="mic" id="mic">&#9679;</button>
+            <input id="inp" placeholder="Ask Nova, or say &quot;Nova&quot;&hellip;">
+          </div>
+          <div class="hints">
+            <div class="hint" data-k="day">Plan my day</div>
+            <div class="hint" data-k="mem">What do you know about me?</div>
+            <div class="hint" data-k="admin">What am I forgetting?</div>
+            <div class="hint deep" data-k="deep">Deep dive</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col rail rail-r">
+        <div class="railin">
+        <div class="card">
+          <div class="kicker"><span class="dot blink" style="color:#22c55e"></span> Memory</div>
+          <div id="mem"></div>
+        </div>
+        <div class="card">
+          <div class="kicker">Action queue</div>
+          <div style="border:1px dashed rgba(167,139,250,.38);background:rgba(167,139,250,.05);
+                      border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:7px">
+            <div style="font-size:11px;color:#a78bfa;display:flex;align-items:center;gap:6px">
+              <span class="dot"></span> Mac asleep &mdash; runs on wake</div>
+            <div style="font-size:11.5px;color:var(--muted)">Move gym block to 7pm</div>
+            <div style="font-size:11.5px;color:var(--muted)">Renew car insurance reminder</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="kicker">Routines</div>
+          <div id="routines"></div>
+        </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <p class="foot">
+    Focus by default &mdash; panels appear only when you ask. Try <strong>Deep dive</strong>, or type it.<br>
+    Sample data throughout. In the real build every value comes from Firestore or is not shown.
+  </p>
+</div>
+
+<script>
+/* ═══ state ═══ */
+var RGB=[72,202,255], MODE="boot", BOOT=0, ONLINE=false;
+
+/* ── 1. state ──
+   Nova's identity stays cyan no matter what. State is expressed by a single
+   localised alert arc plus the label colour. Tinting the whole orb made it
+   muddy and, worse, a signal that covers everything is not a signal. */
+var BASE_RGB=[72,202,255];
+/* Escalation stays in the cool family so it harmonises with the cyan
+   identity — amber/red read as a traffic light and went muddy against
+   the dark ground. Cyan -> violet -> rose reads as heat rising. */
+var STATES={
+  clear:    {alert:null,          note:""},
+  attention:{alert:[167,139,250], note:"2 NEED YOU"},
+  urgent:   {alert:[255,105,150], note:"OVERDUE"}
+};
+var STATE="clear";
+
+/* ── 2. the day, as hours on a dial. h0/h1 are 24h decimal ── */
+var DAY=[
+  {h0:9.0, h1:11.0,label:"Deep work"},
+  {h0:11.5,h1:12.5,label:"Datadog",   hot:true},
+  {h0:14.0,h1:16.0,label:"Errands"},
+  {h0:18.0,h1:19.5,label:"Gym"}
+];
+var NOW_H=11.6;
+var app=document.getElementById("app"), stage=document.getElementById("stage");
+
+var sched=[
+  {t:"9:00", n:"Deep work", now:false},
+  {t:"11:30",n:"Call — Datadog", now:true},
+  {t:"2:00", n:"Errands + bank", now:false},
+  {t:"6:00", n:"Gym", now:false}
+];
+var tasks=[
+  {n:"Renew car insurance", done:false, due:2},      /* days until due */
+  {n:"Call dentist back",   done:false, due:-3},     /* negative = overdue */
+  {n:"Finish Rust chapter 8", done:true,  due:5}
+];
+var mem=[
+  {k:"Lives",v:"Seattle, WA"},{k:"Studying",v:"Rust — ch. 8"},
+  {k:"Gym",v:"Mon/Wed/Fri, 6pm"},{k:"Sister",v:"Priya — bday Aug 3"},
+  {k:"Avoids",v:"Meetings before 10am"},{k:"Saving for",v:"Japan trip, Oct"}
+];
+var routines=[
+  {n:"Sleep avg",v:"6h 40m",bad:true},
+  {n:"Gym streak",v:"3 weeks"},
+  {n:"Spend vs plan",v:"+$180",bad:true}
+];
+
+function drawSched(el){
+  if(!el)return;
+  el.innerHTML=sched.map(function(s){
+    return '<div class="row '+(s.now?"now":"")+'"><span class="t">'+s.t+
+      '</span><span class="n">'+s.n+'</span>'+(s.now?'<span class="pill">now</span>':'')+'</div>';
+  }).join("");
+}
+function drawTasks(){
+  var el=document.getElementById("tasks");
+  el.innerHTML=tasks.map(function(t,i){
+    return '<div class="row '+(t.done?"done":"")+'"><span class="chk '+(t.done?"done":"")+
+      '" data-i="'+i+'">&#10003;</span><span class="n">'+t.n+'</span></div>';
+  }).join("");
+  Array.prototype.forEach.call(el.querySelectorAll(".chk"),function(c){
+    c.onclick=function(){
+      tasks[c.dataset.i].done=!tasks[c.dataset.i].done;
+      drawTasks();
+      if(typeof refreshState==="function") refreshState();   /* colour follows data */
+    };
+  });
+}
+function drawMem(el){
+  if(!el)return;
+  el.innerHTML=mem.map(function(m){
+    return '<div class="row"><span class="t" style="min-width:64px">'+m.k+
+      '</span><span class="n">'+m.v+'</span></div>';
+  }).join("");
+}
+function drawRoutines(){
+  document.getElementById("routines").innerHTML=routines.map(function(r){
+    return '<div class="row"><span class="n">'+r.n+'</span><strong style="'+
+      (r.bad?"color:#a78bfa":"color:#4ade80")+'">'+r.v+"</strong></div>";
+  }).join("");
+}
+drawSched(document.getElementById("sched"));
+drawSched(document.getElementById("schedM"));
+drawMem(document.getElementById("mem"));
+drawMem(document.getElementById("memM"));
+drawTasks(); drawRoutines();
+
+/* ═══ view: focus <-> deep dive ═══ */
+function setView(v){
+  app.dataset.view=v;
+  setTimeout(resize,560);          /* orb resizes as the grid animates */
+}
+/* paint N shimmer rows into a panel */
+function skeleton(el,rows){
+  if(!el) return;
+  var out="";
+  for(var i=0;i<rows;i++){
+    out+='<div class="row"><span class="skel" style="width:'+(42+((i*37)%46))+'%"></span></div>';
+  }
+  el.innerHTML=out;
+}
+var LOAD_TIMERS=[];
+function clearLoad(){
+  LOAD_TIMERS.forEach(clearTimeout); LOAD_TIMERS=[];
+}
+
+/* Deep dive loads rather than snaps: rails slide in showing skeletons,
+   then each panel resolves in turn. Staggering makes it read as data
+   arriving, not as a UI popping. */
+function deepDive(on){
+  clearLoad();
+  if(on){
+    var panels=[
+      {el:document.getElementById("sched"),   rows:4, at:520, fill:function(){drawSched(document.getElementById("sched"));}},
+      {el:document.getElementById("tasks"),   rows:3, at:660, fill:drawTasks},
+      {el:document.getElementById("mem"),     rows:6, at:800, fill:function(){drawMem(document.getElementById("mem"));}},
+      {el:document.getElementById("routines"),rows:3, at:940, fill:drawRoutines}
+    ];
+    panels.forEach(function(p){ skeleton(p.el,p.rows); });
+    setView("deep");
+    document.getElementById("osub").textContent="SYNCING"; fitText();
+    say("nv","Pulling your schedule, memory and queue&hellip;");
+    panels.forEach(function(p){
+      LOAD_TIMERS.push(setTimeout(function(){
+        p.fill();
+        if(p.el) p.el.classList.add("fadein");
+      },p.at));
+    });
+    LOAD_TIMERS.push(setTimeout(function(){
+      if(MODE==="standby"){document.getElementById("osub").textContent="";fitText();}
+      say("nv","All current. Nothing overdue except the dentist callback.");
+    },1120));
+  }else{
+    setView("focus");
+    say("nv","Collapsed. Just say the word when you want it back.");
+  }
+}
+
+/* ═══ modes ═══ */
+/* No standby label — when Nova is idle it is simply Nova. The status line
+   only speaks when something is actually happening. */
+var SUB={standby:"",listening:"LISTENING",thinking:"WORKING",speaking:"RESPONDING"};
+function setMode(m){
+  if(!ONLINE&&m!=="boot")return;
+  MODE=m; app.dataset.mode=m;
+  if(!AMBIENT){
+    document.getElementById("osub").textContent=
+      (m==="standby"?STATES[STATE].note:(SUB[m]||""));
+    fitText();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("#modeseg button"),function(b){
+    b.classList.toggle("on",b.dataset.m===m);
+  });
+}
+document.getElementById("modeseg").onclick=function(e){
+  if(e.target.dataset.m) setMode(e.target.dataset.m);
+};
+document.getElementById("dev").onclick=function(e){
+  var d=e.target.dataset.d; if(!d) return;
+  stage.className="stage "+d;
+  Array.prototype.forEach.call(document.querySelectorAll("#dev button"),function(b){
+    b.classList.toggle("on",b.dataset.d===d);
+  });
+  setTimeout(resize,380);
+};
+
+/* State is DERIVED, never set by hand. This is the rule:
+     overdue & unfinished        -> urgent
+     due within 3 days, or queued work waiting -> attention
+     otherwise                   -> clear
+   Tick off the dentist task in deep dive and the orb goes amber on its own. */
+function deriveState(){
+  var open=tasks.filter(function(t){return !t.done;});
+  if(open.some(function(t){return t.due<0;})) return "urgent";
+  if(open.some(function(t){return t.due<=3;})||QUEUED>0) return "attention";
+  return "clear";
+}
+var QUEUED=2;   /* actions waiting on the sleeping Mac */
+
+function refreshState(){
+  var s=deriveState();
+  if(s!==STATE) setState(s,true);
+  else if(ONLINE&&MODE==="standby"&&!AMBIENT){
+    document.getElementById("osub").textContent=STATES[STATE].note; fitText();
+  }
+}
+
+/* ── state ── */
+function setState(s,auto){
+  if(!STATES[s]) return;
+  STATE=s;
+  var a=STATES[s].alert;
+  /* accent never changes — only the alert colour does */
+  document.documentElement.style.setProperty("--alert",(a||BASE_RGB).join(","));
+  Array.prototype.forEach.call(document.querySelectorAll("#stateseg button"),function(b){
+    b.classList.toggle("on",b.dataset.s===s);
+  });
+  if(ONLINE&&MODE==="standby"&&!AMBIENT){
+    document.getElementById("osub").textContent=STATES[s].note; fitText();
+  }
+}
+document.getElementById("stateseg").onclick=function(e){
+  if(e.target.dataset.s) setState(e.target.dataset.s);
+};
+
+/* ── ambient mode ── */
+var AMBIENT=false, IDLE_T=null, CLOCK_T=null;
+var IDLE_MS=20000;          /* short for the prototype; minutes in the real app */
+
+function clockStr(){
+  var d=new Date();
+  var h=d.getHours()%12; if(!h) h=12;
+  return h+":"+String(d.getMinutes()).padStart(2,"0");
+}
+function enterAmbient(){
+  if(AMBIENT||!ONLINE) return;
+  AMBIENT=true;
+  app.classList.add("ambient");
+  app.dataset.view="focus";
+  var sub=document.getElementById("osub");
+  function tick(){ sub.textContent=clockStr(); fitText(); }
+  tick(); CLOCK_T=setInterval(tick,1000);
+  setTimeout(resize,600);
+}
+function exitAmbient(){
+  if(!AMBIENT) return;
+  AMBIENT=false;
+  app.classList.remove("ambient");
+  clearInterval(CLOCK_T); CLOCK_T=null;
+  document.getElementById("osub").textContent=
+    (MODE==="standby"?STATES[STATE].note:SUB[MODE]||"");
+  fitText(); setTimeout(resize,600);
+}
+function resetIdle(){
+  exitAmbient();
+  clearTimeout(IDLE_T);
+  IDLE_T=setTimeout(enterAmbient,IDLE_MS);
+}
+["mousemove","mousedown","keydown","touchstart","wheel"].forEach(function(ev){
+  window.addEventListener(ev,resetIdle,{passive:true});
+});
+document.getElementById("amb").onclick=function(e){
+  e.stopPropagation(); clearTimeout(IDLE_T); enterAmbient();
+};
+
+/* ── Cmd/Ctrl-K from anywhere ── */
+window.addEventListener("keydown",function(e){
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){
+    e.preventDefault(); exitAmbient();
+    document.getElementById("inp").focus();
+  }
+  if(e.key==="Escape") document.getElementById("inp").blur();
+});
+
+/* ═══ boot ═══ */
+var BOOT_STEPS=[
+  {at:0.00,txt:"INITIALIZING"},
+  {at:0.20,txt:"AUDIO CALIBRATED"},
+  {at:0.42,txt:"LOADING MEMORY"},
+  {at:0.64,txt:"CALENDAR SYNCED"},
+  {at:0.85,txt:"SECURE · 1 USER"}
+];
+function runBoot(){
+  ONLINE=false; BOOT=0; MODE="boot";
+  app.classList.remove("online"); app.dataset.mode="boot";
+  app.dataset.view="focus";
+  LAST_SUB="INITIALIZING";
+  document.getElementById("osub").textContent="INITIALIZING";
+  document.getElementById("log").innerHTML="";
+  document.getElementById("slot").innerHTML="";
+}
+document.getElementById("replay").onclick=runBoot;
+function bootDone(){
+  ONLINE=true; app.classList.add("online"); setMode("standby");
+  document.getElementById("osub").textContent="ONLINE"; fitText();
+  setTimeout(function(){
+    if(MODE==="standby"&&!AMBIENT){
+      document.getElementById("osub").textContent=STATES[STATE].note; fitText();
+    }
+  },1500);
+  refreshState();
+  resetIdle();
+  say("nv","Morning. Gym is 6pm but the Datadog call runs late — want me to move it?");
+}
+
+/* ═══ chat ═══ */
+function say(who,txt){
+  var l=document.getElementById("log");
+  l.insertAdjacentHTML("beforeend",'<div class="msg '+who+'">'+txt+"</div>");
+  l.scrollTop=l.scrollHeight;
+}
+function memConfirm(){
+  document.getElementById("slot").innerHTML=
+    '<div class="mem"><div class="q">You have pushed gym to 7pm three times this month. Update what I know?</div>'+
+    '<div class="old">Gym — Mon/Wed/Fri, 6pm</div><div class="new">Gym — Mon/Wed/Fri, 7pm</div>'+
+    '<div class="btns"><button class="btn" onclick="dismiss()">Keep 6pm</button>'+
+    '<button class="btn go" onclick="acceptMem()">Update</button></div></div>';
+}
+function dismiss(){document.getElementById("slot").innerHTML="";}
+function acceptMem(){
+  dismiss(); mem[2].v="Mon/Wed/Fri, 7pm";
+  drawMem(document.getElementById("mem")); drawMem(document.getElementById("memM"));
+  say("nv","Updated. I will stop scheduling around 6.");
+}
+var REPLY={
+  day:"Datadog call at 11:30 is the anchor. Bank closes at 5, so errands before that — and gym slides to 7.",
+  mem:"Seattle, Rust chapter 8, gym Mon/Wed/Fri, Priya's birthday Aug 3, saving for Japan in October.",
+  admin:"Car insurance renews Thursday, and you owe the dentist a callback from Tuesday."
+};
+Array.prototype.forEach.call(document.querySelectorAll(".hint"),function(h){
+  h.onclick=function(){
+    if(!ONLINE)return;
+    var k=h.dataset.k;
+    say("me",h.textContent);
+    if(k==="deep"){ setMode("thinking");
+      setTimeout(function(){ setMode("speaking"); deepDive(app.dataset.view!=="deep");
+        setTimeout(function(){setMode("standby");},1800); },600);
+      return; }
+    setMode("thinking");
+    setTimeout(function(){
+      setMode("speaking"); say("nv",REPLY[k]);
+      if(k==="day") setTimeout(memConfirm,700);
+      setTimeout(function(){setMode("standby");},2400);
+    },850);
+  };
+});
+var mic=document.getElementById("mic");
+mic.onclick=function(){
+  if(!ONLINE)return;
+  var rec=mic.classList.toggle("rec");
+  setMode(rec?"listening":"thinking");
+  if(!rec) setTimeout(function(){setMode("standby");},1100);
+};
+document.getElementById("inp").addEventListener("keydown",function(e){
+  if(e.key!=="Enter"||!e.target.value.trim()||!ONLINE)return;
+  var v=e.target.value; say("me",v); e.target.value=""; setMode("thinking");
+  var low=v.toLowerCase();
+  setTimeout(function(){
+    setMode("speaking");
+    if(low.indexOf("deep dive")>=0||low.indexOf("show me everything")>=0) deepDive(true);
+    else if(low.indexOf("collapse")>=0||low.indexOf("hide")>=0) deepDive(false);
+    else say("nv","(prototype — wire to the brain)");
+    setTimeout(function(){setMode("standby");},1600);
+  },800);
+});
+
+/* ═══════════════ ORB ═══════════════
+   Layered HUD in the Jarvis idiom: caliper brackets, data-block tracks,
+   halftone field, segmented gauges, solid core.
+
+   Perf notes — this draws a LOT, so:
+   · particles are a pre-rendered sprite blitted additively (no shadowBlur)
+   · the halftone field is baked once to an offscreen canvas
+   · block tracks are generated once and only rotated per frame            */
+
+var cv=document.getElementById("orb"), ctx=cv.getContext("2d");
+var DPR=Math.min(window.devicePixelRatio||1,2);
+var TAU=Math.PI*2;
+var t=0, P=[], TRACKS=[], GAUGES=[], LAST_SUB="";
+var PULSES=[], LAST_PULSE=0;
+/* bright nodes that ride the rings, each dragging a comet trail */
+var NODES=[
+  {r:0.640,a:0.0,sp: 0.115,len:0.42,sz:3.4},
+  {r:0.755,a:2.3,sp:-0.082,len:0.30,sz:2.6},
+  {r:0.520,a:4.1,sp: 0.140,len:0.26,sz:2.2},
+  {r:0.915,a:1.2,sp:-0.058,len:0.20,sz:2.0}
+];
+var RIM=["NOVA","SYS","MEM","CAL","NET","SEC"];
+var sprite=document.createElement("canvas");
+var halftone=document.createElement("canvas");
+
+function rnd(a,b){return a+Math.random()*(b-a);}
+
+/* ── offscreen: particle glow sprite ── */
+function buildSprite(){
+  var S=26; sprite.width=sprite.height=S;
+  var s=sprite.getContext("2d"), h=S/2;
+  var g=s.createRadialGradient(h,h,0,h,h,h);
+  g.addColorStop(0,"rgba(236,251,255,1)");   /* cool white core, not amber */
+  g.addColorStop(.18,"rgba("+RGB[0]+","+RGB[1]+","+RGB[2]+",.92)");
+  g.addColorStop(.55,"rgba("+RGB[0]+","+RGB[1]+","+RGB[2]+",.22)");
+  g.addColorStop(1,"rgba("+RGB[0]+","+RGB[1]+","+RGB[2]+",0)");
+  s.clearRect(0,0,S,S); s.fillStyle=g; s.fillRect(0,0,S,S);
+}
+
+/* ── offscreen: halftone dot field ── */
+function buildHalftone(){
+  var S=320; halftone.width=halftone.height=S;
+  var s=halftone.getContext("2d");
+  s.clearRect(0,0,S,S);
+  s.fillStyle="rgba("+RGB[0]+","+RGB[1]+","+RGB[2]+",.55)";
+  var step=5;
+  for(var y=0;y<S;y+=step){
+    for(var x=0;x<S;x+=step){
+      var dx=x-S/2, dy=y-S/2;
+      var d=Math.sqrt(dx*dx+dy*dy)/(S/2);
+      if(d>1) continue;
+      var rr=(1-d)*1.15;
+      if(rr<=0) continue;
+      s.beginPath(); s.arc(x,y,rr,0,TAU); s.fill();
+    }
+  }
+}
+
+/* ── generated once: data-block tracks ── */
+function seedTracks(){
+  var specs=[
+    /* radius, count, thickness, minArc, maxArc, spin, alpha */
+    {r:0.955,n:22,th:6.5,a0:.010,a1:.052,sp: .030,al:.30},
+    {r:0.870,n:30,th:4.5,a0:.006,a1:.030,sp:-.048,al:.42},
+    {r:0.690,n:38,th:9.0,a0:.005,a1:.026,sp: .075,al:.60},
+    {r:0.585,n:52,th:5.5,a0:.004,a1:.016,sp:-.105,al:.80},
+    {r:0.470,n:30,th:11.,a0:.008,a1:.038,sp: .062,al:.52},
+    {r:0.415,n:24,th:6.0,a0:.006,a1:.024,sp:-.088,al:.44}
+  ];
+  TRACKS=specs.map(function(s){
+    var blocks=[];
+    for(var i=0;i<s.n;i++){
+      blocks.push({
+        a:Math.random()*TAU,
+        w:rnd(s.a0,s.a1),
+        b:Math.random()<.24?1:rnd(.30,.72),   /* a few hot blocks */
+        accent:Math.random()<.07
+      });
+    }
+    return {r:s.r,th:s.th,sp:s.sp,al:s.al,blocks:blocks};
+  });
+
+  /* segmented gauges — partial arcs that read as progress */
+  GAUGES=[
+    {r:0.780,from:-1.15,len:1.30,w:2.6,sp:.020,al:.85},
+    {r:0.780,from: 1.85,len:0.62,w:2.6,sp:.020,al:.42},
+    {r:0.445,from: 0.40,len:2.40,w:2.0,sp:-.055,al:.55}
+  ];
+}
+
+/* Particles live on real 3D shells. Each sits on a circle whose plane is
+   tilted by its own inclination; the whole field then rotates about Y and
+   is projected with perspective. Depth drives size AND brightness, which
+   is what actually sells the volume — a flat ring of dots never will. */
+function seedParticles(){
+  var bands=[0.955,0.870,0.690,0.585,0.470,0.415];
+  P=[];
+  for(var i=0;i<560;i++){
+    P.push({
+      th:Math.random()*TAU,                 /* position around its circle */
+      inc:rnd(-1.15,1.15),                  /* inclination of that circle  */
+      f:bands[Math.floor(Math.random()*bands.length)]+rnd(-.020,.020),
+      s:rnd(.8,2.4),
+      ph:Math.random()*TAU,
+      sp:rnd(.0006,.0022)*(Math.random()>.5?1:-1),
+      born:Math.random()*.42
+    });
+  }
+}
+
+/* must match the core disc drawn in frame() */
+var CORE_FRAC=0.33, R_FRAC=0.36;
+
+/* Keep every glyph inside the core circle.
+   A square inscribed in a circle of radius r has side r*sqrt(2); we size the
+   text box to that (with margin), scale type to the core, then measure and
+   shrink until it actually fits. The measure-and-shrink pass is what makes
+   this a guarantee rather than a guess — it holds for any future label. */
+function fitText(){
+  var p=cv.parentElement; if(!p) return;
+  var box=p.getBoundingClientRect();
+  var orb=Math.min(box.width,box.height);
+  if(!orb) return;
+
+  var coreR=orb*R_FRAC*CORE_FRAC;
+  var inner=coreR*Math.SQRT2*0.92;
+
+  var name=document.querySelector(".oname");
+  var sub=document.getElementById("osub");
+  /* NOTE: never set a width on .otxt — it is absolute inset:0, so a width
+     overrides right:0 and pins the box to the left edge. The shrink loops
+     below already guarantee containment. */
+
+  var ns=Math.max(10,coreR*0.40);
+  var ss=Math.max(6.5,coreR*0.107);
+  name.style.fontSize=ns+"px";
+  sub.style.fontSize=ss+"px";
+
+  var guard=0;
+  while(name.scrollWidth>inner&&guard++<60){
+    ns*=0.94; name.style.fontSize=ns+"px";
+  }
+  guard=0;
+  while(sub.scrollWidth>inner&&guard++<60){
+    ss*=0.94; sub.style.fontSize=ss+"px";
+  }
+
+  /* push the status line below NOVA without disturbing NOVA's centring */
+  sub.style.transform="translateY("+(ns*0.82)+"px)";
+}
+
+function resize(){
+  var p=cv.parentElement; if(!p) return;
+  var r=p.getBoundingClientRect();
+  var w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+  fitText();
+}
+
+var POW={boot:1.0,standby:1.25,listening:1.9,thinking:2.15,speaking:2.4};
+function ease(x){return 1-Math.pow(1-x,3);}
+
+/* caliper bracket: arc plus end ticks, like the reference */
+function bracket(cx,cy,rad,mid,half,w,col){
+  ctx.strokeStyle=col; ctx.lineWidth=w;
+  ctx.beginPath(); ctx.arc(cx,cy,rad,mid-half,mid+half); ctx.stroke();
+  [mid-half,mid+half].forEach(function(a){
+    var ca=Math.cos(a), sa=Math.sin(a), L=7*DPR;
+    ctx.beginPath();
+    ctx.moveTo(cx+ca*(rad-L),cy+sa*(rad-L));
+    ctx.lineTo(cx+ca*(rad+L),cy+sa*(rad+L));
+    ctx.stroke();
+  });
+}
+
+function frame(){
+  var W=cv.width,H=cv.height;
+  if(!W||!H){requestAnimationFrame(frame);return;}
+  var R0=RGB[0],G0=RGB[1],B0=RGB[2], rgb=R0+","+G0+","+B0;
+  var cx=W*.5, cy=H*.5;
+
+  /* Escalation colour. Applied ONLY to line work — signature ring, pulses,
+     core rim, cardinal markers, alert arcs. The particle field, halftone and
+     data tracks stay cyan: tinting 560 glowing dots is what turned the whole
+     orb to mud last time. Structure signals; atmosphere stays identity. */
+  var ALT=ONLINE?STATES[STATE].alert:null;
+  var arg=ALT?ALT.join(","):rgb;
+  var alerted=!!ALT;
+
+  if(!ONLINE){
+    BOOT+=.0098;
+    var st=null;
+    for(var s=0;s<BOOT_STEPS.length;s++) if(BOOT>=BOOT_STEPS[s].at) st=BOOT_STEPS[s];
+    /* only re-fit when the label actually changes — fitText forces layout */
+    if(st&&st.txt!==LAST_SUB){
+      LAST_SUB=st.txt;
+      document.getElementById("osub").textContent=st.txt;
+      fitText();
+    }
+    if(BOOT>=1){BOOT=1;bootDone();}
+  }
+  var bp=ease(Math.min(BOOT,1));
+
+  var pulse = MODE==="listening"?1+Math.sin(t*4.5)*.045
+            : MODE==="speaking" ?1+Math.sin(t*9.5)*.060
+            : MODE==="thinking" ?1+Math.sin(t*2.8)*.032
+            : 1+Math.sin(t*1.3)*.015;
+  /* Geometry budget — this is what keeps the orb from living in a box.
+     The outermost element is the 1.23 bracket ring. Everything, including
+     the glow, must fall to zero INSIDE the canvas inradius (0.5 * min),
+     otherwise the square edge itself becomes visible. 0.36 * 1.23 = 0.443,
+     which leaves ~11% margin. */
+  var MIN=Math.min(W,H);
+  var maxR=MIN*.36*pulse;
+  var mult=(POW[MODE]||1.25)*(ONLINE?1:.5+bp*.5);
+
+  ctx.clearRect(0,0,W,H);
+  ctx.globalCompositeOperation="lighter";
+
+  /* ambient — fully transparent by 0.49*MIN, which is nearer than the
+     corners (0.707*MIN), so the canvas boundary never shows */
+  var glowR=MIN*.49;
+  var bg=ctx.createRadialGradient(cx,cy,0,cx,cy,glowR);
+  bg.addColorStop(0,  "rgba("+rgb+","+(.16*mult*bp)+")");
+  bg.addColorStop(.30,"rgba("+rgb+","+(.07*mult*bp)+")");
+  bg.addColorStop(.68,"rgba("+rgb+","+(.02*mult*bp)+")");
+  bg.addColorStop(1,  "rgba("+rgb+",0)");
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+  /* halftone field */
+  if(bp>.30){
+    var hs=maxR*1.02;
+    ctx.globalAlpha=.20*bp;
+    ctx.drawImage(halftone,cx-hs,cy-hs,hs*2,hs*2);
+    ctx.globalAlpha=1;
+  }
+
+  /* ── data-block tracks ── */
+  for(var ti=0;ti<TRACKS.length;ti++){
+    var T=TRACKS[ti];
+    var appear=ti*0.075;
+    var lp=ONLINE?1:Math.max(0,Math.min(1,(BOOT-appear)/0.20));
+    if(lp<=0) continue;
+    var e=ease(lp);
+    var rad=maxR*T.r*(0.52+0.48*e);
+    ctx.lineWidth=T.th*DPR*0.5;
+    for(var bi=0;bi<T.blocks.length;bi++){
+      var blk=T.blocks[bi];
+      var a=blk.a+t*T.sp;
+      var al=T.al*blk.b*e*Math.min(mult*.85,1.6);
+      ctx.strokeStyle = blk.accent
+        ? "rgba(255,255,255,"+(al*.9)+")"
+        : "rgba("+rgb+","+al+")";
+      ctx.beginPath(); ctx.arc(cx,cy,rad,a,a+blk.w); ctx.stroke();
+    }
+  }
+
+  /* ── thin guide rings ── */
+  /* nothing below CORE_FRAC — the core disc would just cover it */
+  var GUIDES=[[1.00,.16],[0.915,.10],[0.755,.22],[0.520,.14],[0.372,.18]];
+  for(var gi=0;gi<GUIDES.length;gi++){
+    var lpg=ONLINE?1:Math.max(0,Math.min(1,(BOOT-gi*0.06)/0.22));
+    if(lpg<=0)continue;
+    var eg=ease(lpg);
+    ctx.strokeStyle="rgba("+rgb+","+(GUIDES[gi][1]*eg*mult*.8)+")";
+    ctx.lineWidth=1*DPR;
+    ctx.beginPath(); ctx.arc(cx,cy,maxR*GUIDES[gi][0]*(0.52+0.48*eg),0,TAU); ctx.stroke();
+  }
+
+  /* ── 24-hour day dial ──
+     midnight at top, clockwise. Turns the outer ring from decoration into
+     the one thing you actually want at a glance: where you are in the day. */
+  if(bp>.50){
+    var dR=maxR*1.02, dW=7*DPR;
+    var A=function(h){ return (h/24)*TAU-Math.PI/2; };
+
+    ctx.strokeStyle="rgba("+rgb+",.12)";
+    ctx.lineWidth=dW;
+    ctx.beginPath(); ctx.arc(cx,cy,dR,0,TAU); ctx.stroke();
+
+    for(var ei=0;ei<DAY.length;ei++){
+      var E=DAY[ei];
+      ctx.strokeStyle="rgba("+rgb+","+(E.hot?.95:.46)+")";
+      ctx.lineWidth=dW;
+      ctx.beginPath(); ctx.arc(cx,cy,dR,A(E.h0),A(E.h1)); ctx.stroke();
+    }
+
+    /* quarter-day ticks */
+    ctx.strokeStyle="rgba("+rgb+",.5)"; ctx.lineWidth=1.4*DPR;
+    ctx.beginPath();
+    for(var qh=0;qh<24;qh+=6){
+      var qa=A(qh), qc=Math.cos(qa), qs=Math.sin(qa);
+      ctx.moveTo(cx+qc*(dR-dW*.9), cy+qs*(dR-dW*.9));
+      ctx.lineTo(cx+qc*(dR+dW*.9), cy+qs*(dR+dW*.9));
+    }
+    ctx.stroke();
+
+    /* now marker */
+    var na=A(NOW_H), nc=Math.cos(na), nsn=Math.sin(na);
+    ctx.strokeStyle="rgba(255,255,255,.92)"; ctx.lineWidth=2.2*DPR;
+    ctx.beginPath();
+    ctx.moveTo(cx+nc*(dR-dW*1.5), cy+nsn*(dR-dW*1.5));
+    ctx.lineTo(cx+nc*(dR+dW*1.5), cy+nsn*(dR+dW*1.5));
+    ctx.stroke();
+    var nsz=6*DPR;
+    ctx.globalAlpha=1;
+    ctx.drawImage(sprite,cx+nc*dR-nsz,cy+nsn*dR-nsz,nsz*2,nsz*2);
+  }
+
+  /* ── signature bright ring ── */
+  if(bp>.22){
+    var sr=maxR*0.640;
+    ctx.strokeStyle="rgba("+arg+","+(.14*bp*mult)+")";
+    ctx.lineWidth=13*DPR;
+    ctx.beginPath(); ctx.arc(cx,cy,sr,0,TAU); ctx.stroke();
+    ctx.strokeStyle="rgba("+arg+","+Math.min(.95*bp*mult,1)+")";
+    ctx.lineWidth=2.6*DPR;
+    ctx.beginPath(); ctx.arc(cx,cy,sr,0,TAU); ctx.stroke();
+  }
+
+  /* ── segmented gauges ── */
+  if(bp>.42){
+    ctx.lineCap="round";
+    for(var qi=0;qi<GAUGES.length;qi++){
+      var Gg=GAUGES[qi], st2=Gg.from+t*Gg.sp;
+      ctx.strokeStyle="rgba("+rgb+","+(Gg.al*bp)+")";
+      ctx.lineWidth=Gg.w*DPR;
+      var segs=9, gap=.16;
+      for(var si=0;si<segs;si++){
+        var a0=st2+(Gg.len/segs)*si;
+        var a1=a0+(Gg.len/segs)*(1-gap);
+        ctx.beginPath(); ctx.arc(cx,cy,maxR*Gg.r,a0,a1); ctx.stroke();
+      }
+    }
+    ctx.lineCap="butt";
+  }
+
+  /* ── tick ring ── */
+  if(bp>.20){
+    var tickR=maxR*1.075, n=96;
+    ctx.strokeStyle="rgba("+rgb+","+(.30*bp)+")";
+    ctx.lineWidth=1*DPR;
+    ctx.beginPath();
+    for(var k=0;k<n;k++){
+      var ang=(k/n)*TAU+t*.030;
+      var L=(k%8===0?11:4)*DPR;
+      var ca=Math.cos(ang), sa2=Math.sin(ang);
+      ctx.moveTo(cx+ca*tickR,cy+sa2*tickR);
+      ctx.lineTo(cx+ca*(tickR+L),cy+sa2*(tickR+L));
+    }
+    ctx.stroke();
+  }
+
+  /* ── caliper brackets ── */
+  if(bp>.34){
+    var bR=maxR*1.155;
+    ctx.lineCap="round";
+    for(var q=0;q<4;q++){
+      var mid=q*(TAU/4)+Math.PI/4-t*.024;
+      bracket(cx,cy,bR,mid,.30,2.2*DPR,"rgba(255,255,255,"+(.34*bp)+")");
+    }
+    var bR2=maxR*1.230;
+    for(var q2=0;q2<2;q2++){
+      var mid2=q2*Math.PI+t*.018;
+      bracket(cx,cy,bR2,mid2,.16,1.8*DPR,"rgba("+rgb+","+(.46*bp)+")");
+    }
+    ctx.lineCap="butt";
+  }
+
+  /* ── sweep ── */
+  if(bp>.12){
+    var sa3=t*(ONLINE?.5:2.3);
+    var ex=cx+Math.cos(sa3)*maxR*.62, ey=cy+Math.sin(sa3)*maxR*.62;
+    var grad=ctx.createLinearGradient(cx,cy,ex,ey);
+    grad.addColorStop(0,"rgba("+rgb+",0)");
+    grad.addColorStop(1,"rgba("+rgb+","+(.30*bp)+")");
+    ctx.strokeStyle=grad; ctx.lineWidth=2*DPR;
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(ex,ey); ctx.stroke();
+  }
+
+  /* ── ripples ── */
+  if(ONLINE&&(MODE==="listening"||MODE==="speaking")){
+    for(var j=0;j<3;j++){
+      var rr2=maxR*(.82+j*.10+(Math.sin(t*3+j)+1)*.018);
+      ctx.strokeStyle="rgba("+rgb+","+Math.max(.04,.18-j*.045)+")";
+      ctx.lineWidth=1.2*DPR;
+      ctx.beginPath(); ctx.arc(cx,cy,rr2,0,TAU); ctx.stroke();
+    }
+  }
+
+  /* ── expanding pulse rings ── */
+  if(ONLINE&&t-LAST_PULSE>2.2){ PULSES.push({p:0}); LAST_PULSE=t; }
+  for(var ui=PULSES.length-1;ui>=0;ui--){
+    var U=PULSES[ui];
+    U.p+=0.0055;
+    if(U.p>=1){ PULSES.splice(ui,1); continue; }
+    var ur=maxR*(0.34+U.p*0.86);
+    ctx.strokeStyle="rgba("+arg+","+((1-U.p)*(alerted?0.55:0.30))+")";
+    ctx.lineWidth=(alerted?2.4-U.p:1.6-U.p)*DPR;
+    ctx.beginPath(); ctx.arc(cx,cy,ur,0,TAU); ctx.stroke();
+  }
+
+  /* ── orbiting nodes with comet trails ── */
+  if(bp>.45){
+    for(var ni=0;ni<NODES.length;ni++){
+      var N=NODES[ni];
+      N.a+=N.sp*0.016*(MODE==="thinking"||MODE==="speaking"?2.1:1);
+      var nr=maxR*N.r;
+      var tx=cx+Math.cos(N.a)*nr, ty=cy+Math.sin(N.a)*nr;
+      var hx=cx+Math.cos(N.a-N.len)*nr, hy=cy+Math.sin(N.a-N.len)*nr;
+      var tg=ctx.createLinearGradient(hx,hy,tx,ty);
+      tg.addColorStop(0,"rgba("+rgb+",0)");
+      tg.addColorStop(1,"rgba("+rgb+","+(0.75*bp)+")");
+      ctx.strokeStyle=tg; ctx.lineWidth=2.2*DPR; ctx.lineCap="round";
+      ctx.beginPath(); ctx.arc(cx,cy,nr,N.a-N.len,N.a); ctx.stroke();
+      ctx.lineCap="butt";
+      var nsz=N.sz*DPR*3.2;
+      ctx.globalAlpha=bp;
+      ctx.drawImage(sprite,tx-nsz/2,ty-nsz/2,nsz,nsz);
+      ctx.globalAlpha=1;
+    }
+  }
+
+  /* ── rotating rim labels ── */
+  if(bp>.55){
+    var lr=maxR*0.815;
+    ctx.fillStyle="rgba("+rgb+","+(0.42*bp)+")";
+    ctx.font=(Math.max(6,maxR*0.036))+"px ui-monospace,Menlo,monospace";
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    for(var li=0;li<RIM.length;li++){
+      var la=(li/RIM.length)*TAU+t*0.026;
+      ctx.save();
+      ctx.translate(cx+Math.cos(la)*lr, cy+Math.sin(la)*lr);
+      ctx.rotate(la+Math.PI/2);
+      ctx.fillText(RIM[li],0,0);
+      ctx.restore();
+    }
+  }
+
+  /* ── cardinal markers ── */
+  if(bp>.40){
+    var mr=maxR*1.265, msz=(alerted?6.5:5)*DPR;
+    ctx.fillStyle="rgba("+arg+","+((alerted?0.95:0.6)*bp)+")";
+    for(var ci=0;ci<4;ci++){
+      var ca2=ci*(TAU/4)-Math.PI/2;
+      var mx=cx+Math.cos(ca2)*mr, my=cy+Math.sin(ca2)*mr;
+      ctx.save(); ctx.translate(mx,my); ctx.rotate(ca2+Math.PI/2);
+      ctx.beginPath();
+      ctx.moveTo(0,-msz); ctx.lineTo(msz*0.86,msz*0.6); ctx.lineTo(-msz*0.86,msz*0.6);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /* ── 3D particle shells ── */
+  var ms=MODE==="thinking"?2.0:MODE==="speaking"?2.4:MODE==="listening"?1.7:1;
+  var yaw=t*0.16*(ONLINE?1:2.0);            /* whole field turns about Y */
+  var cosY=Math.cos(yaw), sinY=Math.sin(yaw);
+  var FOC=2.35*maxR;                        /* focal length -> perspective */
+
+  for(var pi=0;pi<P.length;pi++){
+    var p=P[pi];
+    var lp2=ONLINE?1:Math.max(0,Math.min(1,(BOOT-p.born)/0.38));
+    if(lp2<=0)continue;
+    var e2=ease(lp2);
+    p.th+=p.sp*ms*(ONLINE?1:2.2);
+
+    var rad2=p.f*maxR*(2.2-1.2*e2);
+    var wob=Math.sin(t*2.4+p.ph)*(MODE==="speaking"?5:2);
+    var rr3=rad2+wob;
+
+    /* point on an inclined circle */
+    var ci=Math.cos(p.inc), si=Math.sin(p.inc);
+    var x0=rr3*Math.cos(p.th);
+    var y0=rr3*Math.sin(p.th)*ci;
+    var z0=rr3*Math.sin(p.th)*si;
+
+    /* rotate about Y, then project */
+    var xr=x0*cosY+z0*sinY;
+    var zr=-x0*sinY+z0*cosY;
+    var persp=FOC/(FOC-zr);
+    if(persp<=0) continue;
+
+    var x=cx+xr*persp, y=cy+y0*persp;
+    var depth=Math.max(0,Math.min(1,(zr/maxR+1)/2));   /* 0 back .. 1 front */
+    var fl=.34+.66*Math.abs(Math.sin(t*2.1+p.ph));
+    var sz=p.s*DPR*3.2*persp;
+
+    ctx.globalAlpha=Math.min(1,fl*e2*(0.22+0.78*depth));
+    ctx.drawImage(sprite,x-sz/2,y-sz/2,sz,sz);
+  }
+  ctx.globalAlpha=1;
+
+  /* ── gyroscope rings, drawn as real 3D geometry ──
+     A flat ctx.ellipse can never look three-dimensional: its stroke is
+     uniform the whole way round. Here each ring is sampled, rotated and
+     projected exactly like the particles, then stroked segment by segment
+     with alpha and width driven by depth — so the near edge comes forward
+     and the far edge sinks behind the core. Same FOC as the particle field,
+     so rings and dots share one space. */
+  if(bp>.48){
+    var GIM=[
+      {r:0.900,inc:1.34,spin: 0.22,al:.50,w:2.0},
+      {r:0.780,inc:0.38,spin:-0.16,al:.38,w:1.7},
+      {r:0.985,inc:0.86,spin: 0.30,al:.28,w:1.4}
+    ];
+    var SEG=56;
+    for(var gj=0;gj<GIM.length;gj++){
+      var Gm=GIM[gj];
+      var Rg=maxR*Gm.r*bp;
+      var gy=t*Gm.spin, cg=Math.cos(gy), sg=Math.sin(gy);
+      var ci2=Math.cos(Gm.inc), si2=Math.sin(Gm.inc);
+      var prev=null;
+      for(var gs=0;gs<=SEG;gs++){
+        var th2=(gs/SEG)*TAU;
+        var gx0=Rg*Math.cos(th2);
+        var gy0=Rg*Math.sin(th2)*ci2;
+        var gz0=Rg*Math.sin(th2)*si2;
+        var gxr=gx0*cg+gz0*sg;
+        var gzr=-gx0*sg+gz0*cg;
+        var gp=FOC/(FOC-gzr);
+        if(gp<=0){prev=null;continue;}
+        var cur={x:cx+gxr*gp, y:cy+gy0*gp, d:Math.max(0,Math.min(1,(gzr/Rg+1)/2))};
+        if(prev){
+          var dd=(prev.d+cur.d)*0.5;
+          ctx.strokeStyle="rgba("+rgb+","+(Gm.al*bp*(0.10+0.90*dd))+")";
+          ctx.lineWidth=Gm.w*DPR*(0.45+0.95*dd);
+          ctx.beginPath(); ctx.moveTo(prev.x,prev.y); ctx.lineTo(cur.x,cur.y); ctx.stroke();
+        }
+        prev=cur;
+      }
+    }
+  }
+
+  /* ── alert arc: the only thing that changes colour with state ── */
+  if(alerted){
+    var ar=maxR*1.135;
+    /* urgent pulses faster — hue escalates, rhythm escalates with it */
+    var apul=0.55+0.45*Math.abs(Math.sin(t*(STATE==="urgent"?4.4:2.2)));
+    /* mirrored top and bottom: reads as a frame around Nova rather than
+       a stray line someone forgot to delete */
+    var SPANS=[[-2.44,-0.70],[0.70,2.44]];
+    for(var si2=0;si2<SPANS.length;si2++){
+      ctx.strokeStyle="rgba("+arg+","+(0.20*apul)+")";
+      ctx.lineWidth=13*DPR;
+      ctx.beginPath(); ctx.arc(cx,cy,ar,SPANS[si2][0],SPANS[si2][1]); ctx.stroke();
+      ctx.strokeStyle="rgba("+arg+","+(0.98*apul)+")";
+      ctx.lineWidth=3*DPR;
+      ctx.beginPath(); ctx.arc(cx,cy,ar,SPANS[si2][0],SPANS[si2][1]); ctx.stroke();
+    }
+  }
+
+  /* ── boot flash ── */
+  if(!ONLINE&&BOOT>.90){
+    var f=(BOOT-.90)/.10;
+    var fg=ctx.createRadialGradient(cx,cy,0,cx,cy,maxR*f);
+    fg.addColorStop(0,"rgba(255,255,255,"+(.40*(1-f))+")");
+    fg.addColorStop(1,"rgba(255,255,255,0)");
+    ctx.fillStyle=fg; ctx.fillRect(0,0,W,H);
+  }
+
+  /* ── core disc: solid, so the label reads ── */
+  ctx.globalCompositeOperation="source-over";
+  var coreR=maxR*CORE_FRAC*(ONLINE?1:bp);
+  if(coreR>1){
+    var cg=ctx.createRadialGradient(cx,cy,0,cx,cy,coreR);
+    cg.addColorStop(0,"rgba(6,10,18,.97)");
+    cg.addColorStop(.72,"rgba(6,10,18,.94)");
+    cg.addColorStop(1,"rgba(6,10,18,.55)");
+    ctx.fillStyle=cg;
+    ctx.beginPath(); ctx.arc(cx,cy,coreR,0,TAU); ctx.fill();
+
+    ctx.globalCompositeOperation="lighter";
+    ctx.strokeStyle="rgba("+arg+","+((alerted?1:.75)*bp)+")";
+    ctx.lineWidth=(alerted?2.6:1.5)*DPR;
+    ctx.beginPath(); ctx.arc(cx,cy,coreR,0,TAU); ctx.stroke();
+    ctx.globalCompositeOperation="source-over";
+  }
+
+  t+=.007;
+  requestAnimationFrame(frame);
+}
+
+if(window.ResizeObserver) new ResizeObserver(resize).observe(cv.parentElement);
+window.addEventListener("resize",resize);
+
+buildSprite(); buildHalftone(); seedTracks(); seedParticles();
+resize(); runBoot(); frame();
+</script>
+</body>
+</html>
