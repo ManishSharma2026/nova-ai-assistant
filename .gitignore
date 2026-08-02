@@ -37,3 +37,46 @@ nova.db-shm
 trial/
 temp.wav
 __pycache__/
+# Encrypted backup: the .enc blob IS meant to be committed (it is ciphertext).
+# Everything else that lands in secrets/ is not.
+secrets/*
+!secrets/*.enc
+
+# Timestamped backups of personal data. The bare filenames were already
+# ignored, but the .bak copies were not — and a backup of nova_memory.json
+# contains exactly as much of your life as the original does. Nearly pushed
+# two of these publicly.
+*.bak
+nova_memory.json*
+nova_persona.md*
+nova_devices.json*
+nova_briefs.json*
+nova_data.json*
+token.json*
+credentials.json*
+
+# Compiled location helper. Build artifacts, rebuildable from whereami.swift
+# via ./build_whereami.sh — and a committed Mac binary is both useless to
+# other platforms and awkward to review.
+whereami
+whereami.app/
+
+# Synthesised speech cache. Regenerates itself, and it is a recording of
+# everything Cass has ever said to you.
+.voice_cache/
+
+# Fine-tuning artifacts. The adapter is yours alone and should be backed up
+# encrypted, never committed in the clear.
+train/data/
+train/adapters/
+*.safetensors
+*.gguf
+
+# Audit trail of everything Cass did to the filesystem.
+computer.log
+
+# Compiled OCR helper, rebuilt on demand from ocr.swift
+readscreen
+
+# Which changelog entries you have already seen
+.changelog_seen

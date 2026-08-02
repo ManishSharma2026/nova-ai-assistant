@@ -1,0 +1,14 @@
+# Optional: Coqui TTS, the second voice fallback behind Kokoro.
+#
+# Split out of requirements.txt because installing it unpinned sends pip into
+# a long backtracking search — it walks every TTS release looking for a set of
+# versions that satisfies everything, and usually gives up. Pinning the
+# version stops the search before it starts.
+#
+# You almost certainly do not need this. voice.py prefers Kokoro, and falls
+# back to macOS `say` if neither is present. Coqui only runs when you set
+# NOVA_LOAD_COQUI=1.
+#
+#     pip install -r requirements-coqui.txt
+
+TTS==0.22.0

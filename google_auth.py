@@ -37,6 +37,20 @@ SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
+
+    # Tasks: syncs with Reminders on your phone, so a task added by voice at
+    # the desk is on the phone before you have stood up.
+    "https://www.googleapis.com/auth/tasks",
+
+    # Contacts, read-only. Without this "text mum" is a guess at a phone
+    # number; with it, it is a lookup.
+    "https://www.googleapis.com/auth/contacts.readonly",
+
+    # Drive, restricted to files this app opens or creates — NOT full Drive
+    # access. drive.readonly would hand over every document you own to
+    # anything that compromises the assistant, which is a bad trade for
+    # being able to find a resume.
+    "https://www.googleapis.com/auth/drive.file",
 ]
 
 _services: dict[str, object] = {}
@@ -80,17 +94,39 @@ def get_credentials() -> Credentials:
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
-            if not _valid_json(CREDENTIALS_FILE):
-                raise FileNotFoundError(
-                    "credentials.json missing or invalid.\n"
-                    "  Google Cloud Console > APIs & Services > Credentials\n"
-                    "  > OAuth client ID > Desktop app > download > rename to\n"
-                    f"  {CREDENTIALS_FILE}"
-                )
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
-            creds = flow.run_local_server(port=0)
+            try:
+                creds.refresh(Request())
+            except Exception as e:
+                # Google revokes refresh tokens after 7 days for any app whose
+                # consent screen is still in "Testing". The raw error is
+                # "invalid_grant: Token has been expired or revoked", which
+                # tells you nothing about the actual cause — you would go
+                # looking for a bug in the code instead of a setting in the
+                # console. Say what it really is.
+                print(f"⚠️  Google token refresh failed: {e}")
+                print("   Almost always means the 7-day expiry for OAuth apps")
+                print("   still in 'Testing'. Two options:")
+                print("     · Google Cloud Console > OAuth consent screen")
+                print("       > PUBLISH APP  (stops the 7-day clock)")
+                print("     · or just re-run this: ./run.sh auth")
+                try:
+                    os.remove(TOKEN_FILE)
+                except OSError:
+                    pass
+                creds = None
+
+    # Either there was never a token, or the refresh above failed and cleared
+    # it. Both end in the same place: a browser consent.
+    if not creds or not creds.valid:
+        if not _valid_json(CREDENTIALS_FILE):
+            raise FileNotFoundError(
+                "credentials.json missing or invalid.\n"
+                "  Google Cloud Console > APIs & Services > Credentials\n"
+                "  > OAuth client ID > Desktop app > download > rename to\n"
+                f"  {CREDENTIALS_FILE}"
+            )
+        flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
+        creds = flow.run_local_server(port=0)
 
         with open(TOKEN_FILE, "w", encoding="utf-8") as f:
             f.write(creds.to_json())
@@ -119,6 +155,18 @@ def gmail():
     return service("gmail", "v1")
 
 
+def tasks():
+    return service("tasks", "v1")
+
+
+def people():
+    return service("people", "v1")
+
+
+def drive():
+    return service("drive", "v3")
+
+
 def status() -> dict:
     """Used by doctor.py — never raises."""
     out = {"credentials": _valid_json(CREDENTIALS_FILE),
@@ -134,13 +182,48 @@ def status() -> dict:
 
 
 if __name__ == "__main__":
+    import sys
+
     s = status()
     print(f"credentials.json : {'found' if s['credentials'] else 'MISSING'}")
-    print(f"token.json       : {'found' if s['token'] else 'missing (will auth on first use)'}")
+    print(f"token.json       : {'found' if s['token'] else 'missing'}")
     if s["scopes"]:
         print("granted scopes:")
         for sc in s["scopes"]:
             print(f"   {sc.split('/')[-1]}")
-    print(f"all scopes present: {s['ok']}")
-    if not s["ok"]:
-        print("\nRun any Nova command to trigger the consent flow.")
+
+    if s["ok"]:
+        print("\n✅ Already authorised — nothing to do.")
+        sys.exit(0)
+
+    if not s["credentials"]:
+        print("\n❌ credentials.json is missing or invalid.")
+        print("   Google Cloud Console > APIs & Services > Credentials")
+        print("   > Create Credentials > OAuth client ID > Desktop app > Download JSON")
+        print(f"   Save it as {CREDENTIALS_FILE}")
+        sys.exit(1)
+
+    # Actually do the thing. This used to print "run any Nova command to
+    # trigger the consent flow", which is a strange thing for a command called
+    # `auth` to say — you ran the right command and it sent you somewhere else.
+    print("\nOpening your browser to authorise…")
+    print("You will see 'Google hasn't verified this app' — that is expected")
+    print("for your own unpublished project. Advanced > Go to Cass (unsafe).\n")
+    try:
+        get_credentials()
+    except Exception as e:
+        print(f"\n❌ Authorisation failed: {e}")
+        sys.exit(1)
+
+    s = status()
+    if s["ok"]:
+        print(f"\n✅ Authorised. Token saved to {TOKEN_FILE}")
+        print("   Live: Calendar, Sheets, Gmail, Tasks, Contacts, Drive.")
+        print("   This persists — you only re-authorise if a scope is added,")
+        print("   you change your Google password, or you revoke access.")
+    else:
+        print("\n⚠️  Finished, but some scopes are still missing:")
+        for m in set(SCOPES) - set(s["scopes"]):
+            print(f"     {m}")
+        print("   Tick every permission box on the consent screen and retry.")
+        sys.exit(1)

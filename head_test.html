@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova · Head Gesture Test</title>
+<style>
+:root{--accent:72,202,255;--ok:74,222,128;--no:255,92,92}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#04060b;color:#e8edf7;height:100dvh;overflow:hidden;
+ font:14px/1.5 -apple-system,system-ui,sans-serif;display:flex;flex-direction:column;
+ padding:18px;gap:14px}
+h1{font-size:11px;letter-spacing:.34em;color:rgb(var(--accent));font-weight:400}
+.grid{flex:1;display:grid;grid-template-columns:1fr 300px;gap:14px;min-height:0}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+
+.stage{position:relative;background:rgba(255,255,255,.03);border-radius:14px;
+ border:1px solid rgba(255,255,255,.07);display:grid;place-items:center;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+.verdict{position:relative;z-index:2;text-align:center}
+.verdict .big{font-size:56px;font-weight:200;letter-spacing:.06em;line-height:1}
+.verdict .sub{font-size:11px;letter-spacing:.22em;color:#6b7688;
+ font-family:ui-monospace,Menlo,monospace;margin-top:10px}
+.flash{position:absolute;inset:0;z-index:1;opacity:0;transition:opacity .25s}
+.flash.on{opacity:1}
+
+.panel{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);
+ border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px;
+ overflow-y:auto}
+.k{font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#6b7688;
+ font-family:ui-monospace,Menlo,monospace}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;
+ font-family:ui-monospace,Menlo,monospace;padding:3px 0}
+.row span:first-child{color:#78839a}
+.meter{height:7px;background:rgba(255,255,255,.07);border-radius:4px;position:relative;
+ overflow:hidden;margin:3px 0 8px}
+.meter i{position:absolute;top:0;bottom:0;background:rgb(var(--accent));
+ box-shadow:0 0 8px rgba(var(--accent),.7)}
+.meter b{position:absolute;top:-2px;bottom:-2px;width:1px;background:#fff;opacity:.5;left:50%}
+.log{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#8b95a6;
+ display:flex;flex-direction:column-reverse;gap:3px;max-height:180px;overflow-y:auto}
+.log div:first-child{color:#e8edf7}
+
+button{background:rgba(var(--accent),.13);border:1px solid rgba(var(--accent),.32);
+ color:rgb(var(--accent));font:inherit;font-size:12px;padding:11px 14px;
+ border-radius:11px;cursor:pointer;width:100%}
+button:hover{background:rgba(var(--accent),.26)}
+button.ghost{background:none;border-color:rgba(255,255,255,.14);color:#78839a}
+video{position:absolute;bottom:10px;right:10px;width:110px;border-radius:8px;
+ opacity:.25;transform:scaleX(-1);z-index:3}
+video.hide{display:none}
+</style></head>
+<body>
+
+<h1>H E A D &nbsp; G E S T U R E &nbsp; T E S T</h1>
+
+<div class="grid">
+  <div class="stage">
+    <canvas id="trace"></canvas>
+    <div class="flash" id="flash"></div>
+    <div class="verdict">
+      <div class="big" id="big">—</div>
+      <div class="sub" id="sub">press start, then nod or shake</div>
+    </div>
+    <video id="cam" class="hide" autoplay playsinline muted></video>
+  </div>
+
+  <div class="panel">
+    <div>
+      <div class="k">Live pose</div>
+      <div class="row"><span>pitch (nod)</span><span id="vPitch">—</span></div>
+      <div class="meter"><i id="mPitch" style="left:50%;width:0"></i><b></b></div>
+      <div class="row"><span>yaw (shake)</span><span id="vYaw">—</span></div>
+      <div class="meter"><i id="mYaw" style="left:50%;width:0"></i><b></b></div>
+    </div>
+
+    <div>
+      <div class="k">Window (1.2s)</div>
+      <div class="row"><span>pitch range</span><span id="rPitch">—</span></div>
+      <div class="row"><span>yaw range</span><span id="rYaw">—</span></div>
+      <div class="row"><span>yaw crossings</span><span id="cYaw">—</span></div>
+      <div class="row"><span>needs</span><span id="need">nod 10° · shake 12°</span></div>
+    </div>
+
+    <div>
+      <div class="k">Status</div>
+      <div class="row"><span>face visible</span><span id="sFace">no</span></div>
+      <div class="row"><span>fps</span><span id="sFps">0</span></div>
+      <div class="row"><span>camera</span><span id="sCam">off</span></div>
+    </div>
+
+    <div>
+      <div class="k">Detections</div>
+      <div class="log" id="log"></div>
+    </div>
+
+    <button id="btnAsk">Ask a question (on-demand)</button>
+    <button id="btnLive" class="ghost">Start continuous</button>
+    <button id="btnCam" class="ghost">Show camera</button>
+  </div>
+</div>
+
+<script type="module">
+import { HeadTracker, poseFromLandmarks } from "./head.js";
+
+const $ = id => document.getElementById(id);
+const cv = $("trace"), ctx = cv.getContext("2d");
+const DPR = Math.min(devicePixelRatio || 1, 2);
+
+let tracker = null, live = false, fps = 0, lastT = performance.now();
+const hist = [];                       // for the trace graph
+
+function resize(){
+  const r = cv.parentElement.getBoundingClientRect();
+  cv.width = r.width*DPR; cv.height = r.height*DPR;
+}
+addEventListener("resize", resize);
+
+function log(msg, colour){
+  const d = document.createElement("div");
+  d.textContent = new Date().toLocaleTimeString([], {hour12:false}) + "  " + msg;
+  if (colour) d.style.color = colour;
+  $("log").appendChild(d);
+  while ($("log").children.length > 40) $("log").firstChild.remove();
+}
+
+function verdict(text, colour, sub){
+  $("big").textContent = text;
+  $("big").style.color = colour || "#e8edf7";
+  if (sub) $("sub").textContent = sub;
+  const f = $("flash");
+  f.style.background = `radial-gradient(circle,${colour}22,transparent 70%)`;
+  f.classList.add("on");
+  setTimeout(()=>f.classList.remove("on"), 400);
+}
+
+function meter(el, deg, max=30){
+  const k = Math.max(-1, Math.min(1, deg/max));
+  el.style.left = (k<0 ? 50+k*50 : 50) + "%";
+  el.style.width = Math.abs(k)*50 + "%";
+}
+
+/* the trace graph is the thing that tells you WHY a gesture did or did not
+   fire — you can see the shape of the movement, not just the outcome */
+function drawTrace(){
+  const W=cv.width, H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  if (hist.length < 2) return;
+  const now = performance.now(), SPAN = 4000;
+  ctx.lineWidth = 1.6*DPR;
+  for (const [key, colour] of [["pitch","rgba(72,202,255,.85)"],
+                               ["yaw","rgba(255,176,52,.85)"]]) {
+    ctx.strokeStyle = colour; ctx.beginPath();
+    let started = false;
+    for (const s of hist) {
+      const age = now - s.t; if (age > SPAN) continue;
+      const x = W - (age/SPAN)*W;
+      const y = H/2 - (s[key]/40)*(H/2);
+      started ? ctx.lineTo(x,y) : (ctx.moveTo(x,y), started=true);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle="rgba(255,255,255,.12)"; ctx.lineWidth=DPR;
+  ctx.beginPath(); ctx.moveTo(0,H/2); ctx.lineTo(W,H/2); ctx.stroke();
+}
+
+function makeTracker(){
+  return new HeadTracker({
+    onNod:   d => { verdict("YES","rgb(74,222,128)","nod detected");
+                    log(`NOD    ${d.toFixed(0)}° pitch`, "#4ade80"); },
+    onShake: d => { verdict("NO","rgb(255,92,92)","shake detected");
+                    log(`SHAKE  ${d.toFixed(0)}° yaw`, "#ff5c5c"); },
+    onPresence: on => { $("sFace").textContent = on ? "yes" : "no";
+                        $("sFace").style.color = on ? "#4ade80" : "#6b7688";
+                        log(on ? "face entered frame" : "face left frame"); },
+  });
+}
+
+function pump(){
+  if (!live && !tracker?.running) return;
+  const now = performance.now();
+  fps = fps*0.9 + (1000/Math.max(1, now-lastT))*0.1;
+  lastT = now;
+  $("sFps").textContent = Math.round(fps);
+
+  tracker.update(now);
+
+  if (tracker.pose){
+    const p = tracker.pose;
+    hist.push({t:now, pitch:p.pitch, yaw:p.yaw});
+    while (hist.length && now-hist[0].t > 5000) hist.shift();
+    $("vPitch").textContent = p.pitch.toFixed(1)+"°";
+    $("vYaw").textContent   = p.yaw.toFixed(1)+"°";
+    meter($("mPitch"), p.pitch); meter($("mYaw"), p.yaw);
+
+    const w = tracker.buf.filter(s => now-s.t < 1200);
+    if (w.length > 2){
+      const pr = Math.max(...w.map(s=>s.pitch))-Math.min(...w.map(s=>s.pitch));
+      const yr = Math.max(...w.map(s=>s.yaw))-Math.min(...w.map(s=>s.yaw));
+      $("rPitch").textContent = pr.toFixed(1)+"°";
+      $("rYaw").textContent   = yr.toFixed(1)+"°";
+      $("rPitch").style.color = pr > tracker.nodDeg ? "#4ade80" : "#78839a";
+      $("rYaw").style.color   = yr > tracker.shakeDeg ? "#4ade80" : "#78839a";
+      const yMid=(Math.max(...w.map(s=>s.yaw))+Math.min(...w.map(s=>s.yaw)))/2;
+      let n=0,side=0;
+      for(const s of w){const k=s.yaw>yMid+tracker.shakeDeg*0.35?1:
+                              s.yaw<yMid-tracker.shakeDeg*0.35?-1:0;
+        if(k&&k!==side){if(side)n++;side=k;}}
+      $("cYaw").textContent = n + (n>=2 ? "  (enough)" : "  (need 2)");
+      $("cYaw").style.color = n>=2 ? "#4ade80" : "#78839a";
+    }
+  }
+
+  drawTrace();
+  requestAnimationFrame(pump);
+}
+
+async function ensureCamera(){
+  const v = $("cam");
+  if (!v.srcObject){
+    v.srcObject = await navigator.mediaDevices.getUserMedia({
+      video:{width:640,height:480,facingMode:"user"} });
+    await v.play();
+  }
+  $("sCam").textContent = "on";
+  $("sCam").style.color = "#4ade80";
+  return v;
+}
+function releaseCamera(){
+  const v = $("cam");
+  v.srcObject?.getTracks().forEach(t=>t.stop());
+  v.srcObject = null;
+  $("sCam").textContent = "off";
+  $("sCam").style.color = "#6b7688";
+}
+
+$("btnAsk").onclick = async () => {
+  verdict("?", "rgb(72,202,255)", "waiting 8s — nod or shake");
+  log("question asked, camera on");
+  try {
+    const v = await ensureCamera();
+    if (!tracker) tracker = makeTracker();
+    if (!tracker.landmarker) await tracker.start(v);
+    tracker.running = true; live = true;
+    resize(); lastT = performance.now(); pump();
+
+    const answer = await tracker.ask(8000);
+    live = false; tracker.running = false;
+    releaseCamera();
+    if (answer === null){ verdict("—", "#6b7688", "timed out, no gesture");
+                          log("timeout — nothing detected", "#f0a52e"); }
+  } catch(e){
+    verdict("!", "rgb(255,92,92)", e.message);
+    log("error: "+e.message, "#ff5c5c");
+  }
+};
+
+$("btnLive").onclick = async () => {
+  if (live){ live = false; tracker.running = false; releaseCamera();
+             $("btnLive").textContent = "Start continuous";
+             verdict("—", "#6b7688", "stopped"); log("continuous stopped"); return; }
+  try {
+    const v = await ensureCamera();
+    if (!tracker) tracker = makeTracker();
+    if (!tracker.landmarker) await tracker.start(v);
+    tracker.running = true; live = true;
+    $("btnLive").textContent = "Stop continuous";
+    verdict("—", "#e8edf7", "watching — nod or shake any time");
+    log("continuous started (uses battery)", "#f0a52e");
+    resize(); lastT = performance.now(); pump();
+  } catch(e){ log("error: "+e.message, "#ff5c5c"); }
+};
+
+$("btnCam").onclick = () => {
+  $("cam").classList.toggle("hide");
+  $("btnCam").textContent = $("cam").classList.contains("hide")
+    ? "Show camera" : "Hide camera";
+};
+
+resize();
+log("ready — 'Ask' wakes the camera for 8s only");
+</script>
+</body></html>

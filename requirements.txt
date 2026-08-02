@@ -1,12 +1,19 @@
-# Nova v1 — core
+# Cass — core
 google-genai>=1.0.0          # Gemini brain (tool calling)
 openwakeword>=0.6.0          # always-listening wake word, ~1% CPU
 openai-whisper               # speech to text
-TTS                          # Coqui voice output
 sounddevice
 numpy
 scipy
 requests
+
+# NOTE: Coqui TTS is deliberately NOT here.
+# It is only the second fallback behind Kokoro, and it pins old versions of
+# numpy/torch/transformers. Leaving it in this file sends pip into a
+# backtracking loop — it downloads TTS 0.21.3, 0.21.2, 0.21.1 ... all the way
+# down, for twenty minutes, and usually still fails. Since voice.py already
+# loads it lazily behind NOVA_LOAD_COQUI=1, nobody needs it by default.
+# If you ever do:  pip install -r requirements-coqui.txt
 
 # phone / anywhere access
 fastapi
@@ -19,3 +26,6 @@ google-api-python-client
 
 # optional: faster STT (drop-in, ~4x quicker than openai-whisper on CPU)
 # faster-whisper
+
+# ./run.sh pair — QR code so the phone can scan instead of typing a long URL
+qrcode>=7.4

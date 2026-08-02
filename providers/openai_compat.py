@@ -31,6 +31,35 @@ from . import (
     ToolSpec,
 )
 
+# Preference order per vendor, best first. These are *wishes*, not promises —
+# _discover_model() intersects them with what the key can actually see, so a
+# retired model drops out of the list instead of taking Nova down with it.
+# This is the same failure that killed gemini-2.5-flash: the name was fine
+# right up until the day the provider removed it.
+MODEL_LADDER = {
+    "groq": [
+        "llama-3.3-70b-versatile",
+        "moonshotai/kimi-k2-instruct",
+        "openai/gpt-oss-120b",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "qwen/qwen3-32b",
+        "openai/gpt-oss-20b",
+        "llama-3.1-8b-instant",
+    ],
+    "grok": ["grok-4-1-fast", "grok-4-fast", "grok-3-mini", "grok-2-latest"],
+    "mistral": ["mistral-large-latest", "mistral-small-latest", "open-mistral-nemo"],
+    "openrouter": [
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "google/gemma-2-9b-it:free",
+    ],
+}
+
+# Models that cannot do tool calling are worse than useless here — Nova would
+# lose every capability that makes her an assistant rather than a chatbot.
+_NO_TOOLS = ("whisper", "tts", "guard", "embed", "vision", "distil", "prompt-guard")
+
+
 # vendor -> (base url, env var, default model)
 VENDORS = {
     "groq": (
@@ -70,6 +99,41 @@ class OpenAICompatProvider:
         self.url = url
         self.key = key
         self.model = model or os.getenv(f"NOVA_{vendor.upper()}_MODEL", default_model)
+        self._pinned = bool(model or os.getenv(f"NOVA_{vendor.upper()}_MODEL"))
+        self._rediscovered = False
+
+    # ── model discovery ───────────────────────────────────────────────────
+
+    def list_models(self) -> list[str]:
+        """Ask the key what it can actually see."""
+        url = self.url.replace("/chat/completions", "/models")
+        try:
+            r = requests.get(url, headers={"Authorization": f"Bearer {self.key}"},
+                             timeout=float(os.getenv("NOVA_HTTP_TIMEOUT", "30")))
+            r.raise_for_status()
+            return sorted(m.get("id", "") for m in (r.json().get("data") or []))
+        except Exception:
+            return []
+
+    def _discover_model(self) -> str | None:
+        """
+        Pick the best model this key can reach.
+
+        Preference order first; if none of those survive, fall back to any
+        general-purpose chat model rather than giving up — a working assistant
+        on an unfamiliar model beats no assistant at all.
+        """
+        available = set(self.list_models())
+        if not available:
+            return None
+
+        for want in MODEL_LADDER.get(self.name, []):
+            if want in available:
+                return want
+
+        usable = [m for m in sorted(available)
+                  if not any(bad in m.lower() for bad in _NO_TOOLS)]
+        return usable[0] if usable else None
 
     # ── translation ───────────────────────────────────────────────────────
 
@@ -159,6 +223,25 @@ class OpenAICompatProvider:
 
         if r.status_code in (401, 403):
             raise ProviderMisconfigured(f"{self.name} rejected the API key")
+
+        # A retired model returns 404 (sometimes 400). Left alone this reads as
+        # a generic bad response, gets a short backoff, and Nova quietly drops
+        # to local forever while the HUD still shows the provider as fine.
+        # Re-discover once and retry — the key knows what it can use.
+        if r.status_code in (400, 404) and not self._rediscovered:
+            txt = (r.text or "").lower()
+            if "model" in txt and ("not found" in txt or "does not exist" in txt
+                                   or "decommission" in txt or "invalid" in txt):
+                self._rediscovered = True
+                found = self._discover_model()
+                if found and found != self.model:
+                    print(f"   ↪ {self.name}: '{self.model}' is gone, switching to '{found}'")
+                    self.model = found
+                    return self.generate(messages, system=system, tools=tools)
+                raise ProviderMisconfigured(
+                    f"{self.name} model '{self.model}' no longer exists and no "
+                    f"replacement was found"
+                )
 
         if r.status_code >= 500:
             raise ProviderUnavailable(f"{self.name} server error {r.status_code}")

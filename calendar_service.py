@@ -94,14 +94,91 @@ def _legacy_calendar_service():
     return build("calendar", "v3", credentials=creds)
 
 
+WEEKDAYS = {
+    "monday": 0, "mon": 0, "tuesday": 1, "tue": 1, "tues": 1,
+    "wednesday": 2, "wed": 2, "thursday": 3, "thu": 3, "thur": 3, "thurs": 3,
+    "friday": 4, "fri": 4, "saturday": 5, "sat": 5, "sunday": 6, "sun": 6,
+}
+
+MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+    "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7,
+    "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
+    "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+}
+
+
 def get_day_date(day_text=None):
+    """
+    Resolve a spoken day to a real date.
+
+    This used to understand exactly two words — "tomorrow", and everything
+    else meaning today. So "gym on Monday at six" silently booked itself for
+    today at six. A calendar that quietly picks the wrong day is worse than
+    one that refuses, because you only find out by missing the thing.
+    """
     now = datetime.now(LOCAL_TZ)
-    text = (day_text or "today").lower()
+    today = now.date()
+    text = (day_text or "today").lower().strip()
 
+    if "day after tomorrow" in text:
+        return today + timedelta(days=2)
     if "tomorrow" in text:
-        return now.date() + timedelta(days=1)
+        return today + timedelta(days=1)
+    if "yesterday" in text:
+        return today - timedelta(days=1)
+    if "today" in text or "tonight" in text or "this afternoon" in text \
+            or "this morning" in text or "this evening" in text:
+        return today
 
-    return now.date()
+    # "in 3 days"
+    m = re.search(r"\bin\s+(\d{1,2})\s+days?\b", text)
+    if m:
+        return today + timedelta(days=int(m.group(1)))
+
+    # "july 5", "5 july", "jul 5th"
+    for name, num in MONTHS.items():
+        if re.search(rf"\b{name}\b", text):
+            d = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\b", text)
+            if d:
+                day = int(d.group(1))
+                year = now.year
+                try:
+                    cand = datetime(year, num, day).date()
+                except ValueError:
+                    break
+                # A month already past means they mean next year.
+                if cand < today:
+                    try:
+                        cand = datetime(year + 1, num, day).date()
+                    except ValueError:
+                        pass
+                return cand
+            break
+
+    # "7/5" or "7-5"
+    m = re.search(r"\b(\d{1,2})[/-](\d{1,2})\b", text)
+    if m:
+        try:
+            cand = datetime(now.year, int(m.group(1)), int(m.group(2))).date()
+            if cand < today:
+                cand = datetime(now.year + 1, int(m.group(1)), int(m.group(2))).date()
+            return cand
+        except ValueError:
+            pass
+
+    # Weekday names. Bare "monday" means the NEXT monday — saying it on a
+    # Monday almost always means the coming one, not five minutes ago.
+    for name, idx in WEEKDAYS.items():
+        if re.search(rf"\b{name}\b", text):
+            ahead = (idx - today.weekday()) % 7
+            if ahead == 0:
+                ahead = 7
+            if re.search(rf"\bnext\s+{name}\b", text):
+                ahead += 7 if ahead <= 7 else 0
+            return today + timedelta(days=ahead)
+
+    return today
 
 
 def get_day_window(day_text=None):
@@ -257,8 +334,10 @@ def parse_event_request(text):
     original = text.strip()
     lowered = original.lower()
 
-    day_text = "tomorrow" if "tomorrow" in lowered else "today"
-    event_date = get_day_date(day_text)
+    # Hand the WHOLE phrase to the resolver rather than pre-deciding between
+    # today and tomorrow here. The old two-way check is what made "Monday"
+    # fall through to today.
+    event_date = get_day_date(lowered)
 
     time_match = re.search(
         r"\b(?:at|from)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b",

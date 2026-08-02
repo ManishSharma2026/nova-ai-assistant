@@ -27,7 +27,15 @@ import uuid
 from datetime import datetime, timezone
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MEMORY_FILE = os.path.join(BASE_DIR, "nova_memory.json")
+# Overridable so tests, experiments and anything running Brain.ask() for a
+# check can point somewhere disposable. Without this, every test that exercises
+# the reasoning loop silently appends fake exchanges to the real file — and
+# since these episodes become the fine-tuning corpus, that is training data
+# poisoned with strings a model invented for a mock. It has already happened
+# once here; the env var is cheaper than remembering not to do it.
+#
+#     NOVA_MEMORY_FILE=/tmp/scratch.json python3 whatever.py
+MEMORY_FILE = os.getenv("NOVA_MEMORY_FILE") or os.path.join(BASE_DIR, "nova_memory.json")
 
 _EMPTY = {"facts": [], "pending": [], "episodes": []}
 
@@ -172,9 +180,22 @@ def forget(key: str) -> bool:
     return hit
 
 
-def log_episode(text: str, kind: str = "note") -> dict:
+def log_episode(text: str, kind: str = "note", meta: dict | None = None) -> dict:
+    """
+    Record an exchange.
+
+    `meta` carries provenance — which model answered, whether it had to
+    escalate, and what the local model got wrong if it did. That last one is
+    the valuable part: an escalation is a labelled example of something the
+    local model genuinely could not handle, paired with an answer that
+    worked. Recording exchanges without it means the eventual training set
+    cannot distinguish an answer the system trusted from one it rejected and
+    replaced.
+    """
     data = _load()
     ep = {"id": uuid.uuid4().hex[:12], "kind": kind, "text": text, "at": _now()}
+    if meta:
+        ep.update(meta)
     data["episodes"].append(ep)
     data["episodes"] = data["episodes"][-500:]      # keep it bounded
     _save(data)

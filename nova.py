@@ -69,9 +69,19 @@ LOCAL_TIMEZONE = ZoneInfo(os.getenv("NOVA_TIMEZONE", "America/Los_Angeles"))
 OLLAMA_URL = "http://localhost:11434/api/generate"
 OLLAMA_MODEL = "llama3"
 
-WAKE_WORDS = ["nova", "no va", "nava"]
+# Several ways to call him, because you will not say it the same way twice.
+# "hey cass" first: longer phrases must be stripped before the bare name, or
+# "hey" gets left behind at the front of your actual question.
+#
+# Deliberately NOT in this list: cash, class, cast, cats. They are near-homo-
+# phones of "cass", so adding them would trigger him every time you mention
+# money or a lecture — the exact failure that makes people stop using this.
+WAKE_WORDS = [
+    "hey cass", "hey cas", "hey kass", "okay cass", "ok cass",
+    "cassian", "cass", "cas", "kass",
+]
 
-ASSISTANT_NAME = "Nova"
+ASSISTANT_NAME = "Cass"
 MAX_RESPONSE_CHARS = 420
 
 THEMES = ["gold", "blue", "magenta", "emerald"]
@@ -252,12 +262,17 @@ def open_dashboard():
 # Voice Model
 # =========================
 
-tts = TTS(model_name="tts_models/en/vctk/vits")
+# Coqui is now only the fallback — voice.py prefers Kokoro. Loading it lazily
+# saves ~250MB of RAM and several seconds of startup when Kokoro is present.
+tts = None
+DEFAULT_SPEAKER = None
 
-try:
-    DEFAULT_SPEAKER = tts.speakers[0]
-except Exception:
-    DEFAULT_SPEAKER = None
+if os.getenv("NOVA_LOAD_COQUI", "0") == "1":
+    try:
+        tts = TTS(model_name="tts_models/en/vctk/vits")
+        DEFAULT_SPEAKER = tts.speakers[0]
+    except Exception as e:
+        print(f"⚠️ Coqui not loaded: {e}")
 
 
 # =========================
@@ -382,7 +397,6 @@ def speak(text: str):
         return
 
     text = trim_response(text)
-    text = clean_text_for_speech(text)
 
     if not text or text.strip() in [".", "..."]:
         return
@@ -396,17 +410,27 @@ def speak(text: str):
         online=True
     )
 
+    # voice.py picks Kokoro, then Coqui, then macOS `say`, and does its own
+    # text cleaning — so no clean_text_for_speech() call here.
     try:
+        import voice as _voice
+
+        if _voice.speak(text):
+            return
+    except Exception as e:
+        print(f"⚠️ voice module failed: {e}")
+
+    # last-ditch: the original Coqui path, if it was loaded at import
+    try:
+        cleaned = clean_text_for_speech(text)
         if DEFAULT_SPEAKER:
-            audio = tts.tts(text=text, speaker=DEFAULT_SPEAKER)
+            audio = tts.tts(text=cleaned, speaker=DEFAULT_SPEAKER)
         else:
-            audio = tts.tts(text=text)
+            audio = tts.tts(text=cleaned)
 
         sample_rate = getattr(tts.synthesizer, "output_sample_rate", 22050)
-
         sd.play(np.array(audio, dtype=np.float32), samplerate=sample_rate)
         sd.wait()
-
     except Exception as e:
         print(f"⚠️ TTS error: {e}")
 
@@ -875,7 +899,7 @@ def get_command_after_wake(wake_text: str, noise_floor: float | None) -> str:
     if possible_command and len(possible_command.split()) >= 2:
         return possible_command
 
-    print("🎤 Nova is listening...")
+    print("🎤 Cass is listening...")
 
     update_dashboard_status(
         mode="listening",
@@ -915,7 +939,7 @@ def await_wake(noise_floor: float | None) -> str:
         spoken = record_and_listen(
             noise_floor=noise_floor,
             max_seconds=22.0,
-            start_message="🎤 Nova is listening...",
+            start_message="🎤 Cass is listening...",
             preroll=preroll
         )
 
@@ -974,7 +998,7 @@ def run_nova():
 
     noise_floor = calibrate_noise()
 
-    speak("Nova online.")
+    speak("Cass online.")
 
     update_dashboard_status(
         mode="standby",

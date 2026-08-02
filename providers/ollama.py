@@ -44,7 +44,28 @@ NO_TOOL_MODELS = ("llama3:", "llama2", "phi", "gemma:2b", "tinyllama")
 # Preference order for the local floor. If the 7B will not load (not pulled,
 # or not enough RAM) Nova drops to a smaller tool-capable model rather than
 # losing local capability altogether.
-LOCAL_LADDER = ("qwen2.5:7b", "llama3.1:8b", "qwen2.5:3b", "llama3.2:3b")
+# Best first. Ordered by how reliably they emit a well-formed tool call, which
+# matters far more here than raw chat quality — a model that answers beautifully
+# but will not call read_calendar is useless as an assistant.
+#
+# qwen2.5 leads because its function-calling is trained in rather than coaxed
+# out with prompting. Llama 3.0 is deliberately absent: it predates native tool
+# calling entirely and fakes it badly, which looks exactly like the model
+# "narrating" tools instead of invoking them.
+LOCAL_LADDER = (
+    "qwen2.5:14b",      # 9GB  — noticeably better reasoning, needs 32GB RAM
+    "qwen2.5:7b",       # 4.7GB — the sweet spot for 16GB machines
+    "llama3.1:8b",      # 4.7GB — solid alternative, native tool calling
+    "qwen2.5:3b",       # 2GB  — usable
+    "llama3.2:3b",      # 2GB  — last resort, struggles with tools
+)
+
+# Models good enough to be a daily driver rather than an emergency fallback.
+# Anything outside this set gets a warning at startup, because silently
+# running a 3B and wondering why the assistant is stupid is a miserable way to
+# lose an afternoon.
+CAPABLE = ("qwen2.5:14b", "qwen2.5:7b", "llama3.1:8b", "qwen2.5:32b",
+           "llama3.3", "mistral-nemo", "command-r")
 
 def _total_ram_gb() -> float:
     try:
@@ -67,20 +88,28 @@ def _default_keep_alive() -> str:
     into a 10-30s cold load. Holding it resident fixes that — but a 7B model
     pins ~5GB, and Nova already holds Whisper (~140MB) and Coqui TTS (~250MB).
 
-    So this scales with the machine instead of assuming a big one:
+    The old tiers treated 16GB as "plenty" and held the model for 30 minutes.
+    On an 18GB machine that is wrong: qwen2.5:7b is ~6GB, and if you also run
+    a browser with thirty tabs and an Electron app or two, holding 6GB for
+    half an hour past the last question is what pushes the machine into swap.
+    Swapping to keep a model warm defeats the point — you save ten seconds of
+    load and pay it back in general sluggishness.
 
-        16GB+   30m   plenty of headroom, keep it hot
-        8-16GB   5m   Ollama's default, a reasonable middle
-        <8GB      0    unload at once; a cold start beats swapping
+        32GB+     30m   genuinely plenty of headroom
+        18-32GB   10m   long enough for a conversation, short enough to let go
+        12-18GB    5m   Ollama's default
+        <12GB       0    unload at once; a cold start beats swapping
 
     Override with NOVA_OLLAMA_KEEP_ALIVE if you disagree.
     """
     ram = _total_ram_gb()
     if not ram:
         return "5m"
-    if ram >= 16:
+    if ram >= 32:
         return "30m"
-    if ram >= 8:
+    if ram >= 18:
+        return "10m"
+    if ram >= 12:
         return "5m"
     return "0"
 
@@ -165,9 +194,38 @@ def pick_model(preferred: str | None = None) -> str | None:
     for candidate in LOCAL_LADDER:
         hit = present(candidate)
         if hit:
+            _warn_if_weak(hit)
             return hit
 
-    return have[0]          # something is better than nothing
+    weakest = have[0]       # something is better than nothing
+    _warn_if_weak(weakest)
+    return weakest
+
+
+_warned = False
+
+
+def _warn_if_weak(model: str) -> None:
+    """
+    Say so, loudly and once, when the local brain is a model that cannot really
+    do this job. The symptoms of running a 3B — narrating tools instead of
+    calling them, stock-assistant disclaimers, asking you to hand over files —
+    look like bugs in the assistant rather than a model too small for the task.
+    """
+    global _warned
+    if _warned:
+        return
+    base = model.split(":")[0]
+    if any(model.startswith(c.split(":")[0]) and c.split(":")[0] == base
+           and (c in model or ":" not in c) for c in CAPABLE):
+        return
+    if any(model.startswith(c) for c in CAPABLE):
+        return
+    _warned = True
+    print(f"⚠️  Local model is '{model}' — too small to route tools reliably.")
+    print("    For a local brain you can actually rely on:")
+    print("       ollama pull qwen2.5:7b        (4.7GB, 16GB RAM)")
+    print("       ollama pull qwen2.5:14b       (9GB, 32GB RAM)")
 
 
 def warm(model: str | None = None) -> bool:

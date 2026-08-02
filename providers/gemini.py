@@ -30,12 +30,28 @@ from . import (
 # Google retires model names faster than anything documents it, and the error
 # ("no longer available to new users") does not say what to use instead. So we
 # try a ladder, newest first, and cache whichever one answers.
+# Ordered by FREE DAILY QUOTA, not by capability. That is deliberate and it
+# is the opposite of the obvious choice.
+#
+# The newest flash models get roughly 20 requests a day on the free tier.
+# Twenty. That is gone before lunch, and then Cass falls to Groq, and when
+# Groq's per-minute cap bites he drops to local — so chasing the best model
+# produced the *worst* experience, because it was unavailable almost all the
+# time.
+#
+# Flash-Lite gets ~1,000 a day. It is a slightly weaker model that is
+# actually there when you ask, which for an assistant is worth far more.
+# Local handles the easy work anyway; cloud only sees the hard remainder, so
+# it never gets close to a thousand.
+#
+# Override with NOVA_GEMINI_MODEL if you would rather have capability.
 MODEL_LADDER = [
-    "gemini-flash-latest",
-    "gemini-3-flash",
+    "gemini-2.5-flash-lite",      # ~1000/day
+    "gemini-flash-lite-latest",   # ~1000/day
+    "gemini-2.0-flash-lite",
+    "gemini-2.0-flash",           # ~200/day
     "gemini-2.5-flash",
-    "gemini-flash-lite-latest",
-    "gemini-2.0-flash",
+    "gemini-flash-latest",        # newest, but ~20/day — last resort
 ]
 DEFAULT_MODEL = os.getenv("NOVA_GEMINI_MODEL", "")
 

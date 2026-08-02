@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova · Workshop</title>
+<style>
+:root{--accent:72,202,255}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#04060b;color:#e8edf7;font:14px/1.5 -apple-system,system-ui,sans-serif;
+ height:100dvh;overflow:hidden;position:relative}
+canvas#stage{position:absolute;inset:0;width:100%;height:100%}
+video{position:absolute;bottom:74px;right:14px;width:124px;border-radius:10px;
+ opacity:.22;transform:scaleX(-1);border:1px solid rgba(var(--accent),.28);z-index:5}
+video.hide{display:none}
+
+.hud{position:absolute;top:14px;left:16px;z-index:6;
+ font-family:ui-monospace,Menlo,monospace;font-size:10.5px;letter-spacing:.09em;color:#6b7688}
+.hud b{color:rgb(var(--accent));font-weight:400}
+.gest{font-size:19px;letter-spacing:.22em;color:rgb(var(--accent));
+ text-shadow:0 0 20px rgba(var(--accent),.6);min-height:24px;margin-top:6px}
+
+.bar{position:absolute;bottom:0;left:0;right:0;z-index:6;padding:14px 16px;
+ display:flex;gap:7px;align-items:center;flex-wrap:wrap;
+ background:linear-gradient(0deg,rgba(4,6,11,.96),transparent)}
+input{flex:1;min-width:200px;max-width:420px;background:rgba(255,255,255,.05);
+ border:1px solid rgba(var(--accent),.3);border-radius:12px;padding:10px 14px;
+ color:#e8edf7;font:inherit;font-size:15px;outline:0}
+input:focus{border-color:rgba(var(--accent),.7)}
+button{background:rgba(var(--accent),.12);border:1px solid rgba(var(--accent),.3);
+ color:rgb(var(--accent));font:inherit;font-size:11.5px;padding:9px 12px;
+ border-radius:10px;cursor:pointer;white-space:nowrap}
+button:hover{background:rgba(var(--accent),.24)}
+button.on{background:rgb(var(--accent));color:#04060b}
+
+.legend{position:absolute;bottom:60px;left:16px;z-index:6;font-size:10.5px;
+ color:#49525f;font-family:ui-monospace,Menlo,monospace;line-height:1.9}
+.legend b{color:#7d8798;font-weight:400}
+
+.msg{position:absolute;inset:0;display:grid;place-items:center;z-index:9;
+ text-align:center;padding:30px;background:rgba(4,6,11,.95)}
+.msg h1{font-size:13px;font-weight:400;letter-spacing:.36em;color:rgb(var(--accent));
+ margin-bottom:18px}
+.msg p{color:#78839a;max-width:460px;font-size:13px;line-height:1.8}
+.msg b{color:#e8edf7;font-weight:400}
+.msg button{margin:20px 5px 0;font-size:13px;padding:11px 20px}
+</style></head>
+<body>
+<canvas id="stage"></canvas>
+<video id="cam" class="hide" autoplay playsinline muted></video>
+
+<div class="hud">
+  <div>HANDS <b id="nhands">0</b> &middot; FPS <b id="fps">0</b> &middot; OBJECTS <b id="nobj">0</b></div>
+  <div class="gest" id="gesture"></div>
+</div>
+
+<div class="legend">
+  <div><b>pinch</b> &rarr; grab &nbsp;&middot;&nbsp; <b>twist wrist</b> &rarr; spin it</div>
+  <div><b>flick and release</b> &rarr; throw it away</div>
+  <div><b>two pinches</b> on one object &rarr; scale + spin</div>
+  <div><b>two pinches</b> in space &rarr; draw a rectangle</div>
+  <div><b>open palm swipe</b> &rarr; switch board</div>
+  <div><b>clap</b> &rarr; clear everything</div>
+  <div><b>point</b> &rarr; draw &nbsp;&middot;&nbsp; <b>fist</b> &rarr; drop &nbsp;&middot;&nbsp; <b>&#8984;Z</b> undo</div>
+</div>
+
+<div class="bar">
+  <input id="inp" placeholder="box  circle  ring  tri   ·   undo   clear   ·   or type a word" autocomplete="off">
+  <button id="spawnBtn">+ Box</button>
+  <button id="drawBtn">Draw: off</button>
+  <button id="handBtn">Hands: minimal</button>
+  <button id="deskBtn" class="on">Desk mode</button>
+  <button id="camBtn">Camera</button>
+  <button id="clearBtn">Clear</button>
+</div>
+
+<div class="msg" id="msg">
+  <div>
+    <h1>W O R K S H O P</h1>
+    <p>
+      <b>Pinch</b> to grab things. <b>Two pinches</b> on the same object
+      scales and spins it. <b>Two pinches</b> in empty space draws a new one.<br><br>
+      Type a word and the particles form it.<br><br>
+      Runs entirely on your machine. No video is uploaded.
+    </p>
+    <button id="start">Enable camera</button>
+    <button id="skip" style="background:none;border-color:rgba(255,255,255,.14);color:#78839a">
+      Keyboard only</button>
+  </div>
+</div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const cv = $("stage"), ctx = cv.getContext("2d");
+const video = $("cam");
+const DPR = Math.min(devicePixelRatio || 1, 2);
+const TAU = Math.PI*2, RGB = [72,202,255];
+
+let landmarker=null, running=false, drawMode=false;
+let hands=[], trails=[], objects=[], t=0, lastT=performance.now(), fps=0;
+let pendingRect=null;
+
+/* ── particles (ambient field + text) ────────────────── */
+const N=1800, P=[];
+let currentText="";
+function makeParticles(){
+  P.length=0;
+  for(let i=0;i<N;i++) P.push({x:cv.width/2,y:cv.height/2,hx:0,hy:0,
+    vx:0,vy:0,s:.5+Math.random()*1.5,ph:Math.random()*TAU,on:false});
+}
+const sprite=document.createElement("canvas");
+(function(){const S=24;sprite.width=sprite.height=S;const s=sprite.getContext("2d");
+ const g=s.createRadialGradient(S/2,S/2,0,S/2,S/2,S/2);
+ g.addColorStop(0,"rgba(236,251,255,1)");g.addColorStop(.2,`rgba(${RGB},.9)`);
+ g.addColorStop(1,`rgba(${RGB},0)`);s.fillStyle=g;s.fillRect(0,0,S,S);})();
+
+function textTargets(str){
+  const c=document.createElement("canvas");c.width=1200;c.height=300;
+  const x=c.getContext("2d");
+  const size=Math.min(190,Math.max(60,1100/Math.max(1,str.length)*1.5));
+  x.fillStyle="#fff";x.font=`600 ${size}px -apple-system, Inter, sans-serif`;
+  x.textAlign="center";x.textBaseline="middle";x.fillText(str,c.width/2,c.height/2);
+  const d=x.getImageData(0,0,c.width,c.height).data,hits=[];
+  for(let y=0;y<c.height;y+=2)for(let px=0;px<c.width;px+=2)
+    if(d[(y*c.width+px)*4+3]>120) hits.push([px,y]);
+  if(!hits.length) return [];
+  const sc=Math.min(cv.width*.72/c.width, cv.height*.4/c.height);
+  const ox=cv.width/2-c.width*sc/2, oy=cv.height*.36-c.height*sc/2;
+  return hits.map(([px,py])=>[ox+px*sc, oy+py*sc]);
+}
+function ambientTargets(){
+  const R=Math.min(cv.width,cv.height)*.34, cx=cv.width/2, cy=cv.height/2, o=[];
+  for(let i=0;i<N;i++){const a=Math.random()*TAU;
+    const r=R*(.55+Math.pow(Math.random(),.7)*.75);
+    o.push([cx+Math.cos(a)*r, cy+Math.sin(a)*r]);}
+  return o;
+}
+function applyTargets(){
+  const tg = currentText ? textTargets(currentText) : ambientTargets();
+  for(let i=0;i<P.length;i++){
+    const p=P[i];
+    if(!tg.length){p.on=false;continue;}
+    if(currentText && i>=tg.length){p.on=false;p.hx=cv.width/2;p.hy=cv.height*1.6;}
+    else {const [tx,ty]=tg[i%tg.length];p.hx=tx;p.hy=ty;p.on=true;}
+  }
+}
+function resize(){
+  cv.width=innerWidth*DPR; cv.height=innerHeight*DPR;
+  if(!P.length) makeParticles();
+  applyTargets();
+}
+addEventListener("resize",resize);
+
+/* ── objects ─────────────────────────────────────────── */
+let nextId=1;
+let spawnN=0;
+function spawn(kind="box", x=null, y=null, w=170*DPR, h=120*DPR){
+  // Cascade around the centre rather than stacking. Every shape landing on
+  // the exact same spot made new ones invisible under the old ones — it
+  // looked like shape switching was broken when it was only hidden.
+  if(x===null || y===null){
+    const a=spawnN*2.399;                       // golden angle, no clustering
+    const r=Math.min(cv.width,cv.height)*0.055*Math.sqrt(spawnN);
+    x=cv.width/2 + Math.cos(a)*r;
+    y=cv.height*0.55 + Math.sin(a)*r;
+    spawnN++;
+  }
+  pushUndo();
+  objects.push({id:nextId++, kind, x, y, w, h, rot:0,
+                grab:null, fade:1});
+  $("nobj").textContent = objects.length;
+}
+
+/* ── undo ──
+   Throwing things away is destructive and easy to do by accident, so every
+   creation and removal snapshots first. Shallow copies are enough: objects
+   are flat data. */
+const UNDO=[]; const UNDO_MAX=40;
+function pushUndo(){
+  UNDO.push(objects.map(o=>({...o})));
+  if(UNDO.length>UNDO_MAX) UNDO.shift();
+}
+function undo(){
+  if(!UNDO.length) return false;
+  objects=UNDO.pop();
+  $("nobj").textContent=objects.length;
+  return true;
+}
+function hit(o, px, py){
+  // rotate the point into the object's local frame, then a plain box test
+  const c=Math.cos(-o.rot), s=Math.sin(-o.rot);
+  const dx=px-o.x, dy=py-o.y;
+  const lx=dx*c-dy*s, ly=dx*s+dy*c;
+  return Math.abs(lx)<=o.w/2 && Math.abs(ly)<=o.h/2;
+}
+function topHit(px,py){
+  for(let i=objects.length-1;i>=0;i--) if(hit(objects[i],px,py)) return objects[i];
+  return null;
+}
+
+/* ── smoothing ──
+   One Euro filter. Plain exponential smoothing forces a bad trade: smooth
+   enough to kill jitter means laggy when you move fast. One Euro adapts the
+   cutoff to speed — heavy smoothing when the hand is nearly still, almost
+   none when you are moving deliberately. This is what makes tracking feel
+   solid rather than nervous.
+
+   minCutoff lower  = steadier when still (more lag)
+   beta      higher = snappier when moving
+*/
+class OneEuro{
+  constructor(minCutoff=1.4, beta=0.012, dCutoff=1.0){
+    this.mc=minCutoff; this.beta=beta; this.dc=dCutoff;
+    this.x=null; this.dx=0; this.t=null;
+  }
+  _alpha(cutoff, dt){
+    const tau=1/(2*Math.PI*cutoff);
+    return 1/(1+tau/dt);
+  }
+  filter(v, t){
+    if(this.x===null){ this.x=v; this.t=t; return v; }
+    let dt=(t-this.t)/1000; this.t=t;
+    if(!(dt>0) || dt>0.25) dt=1/30;              // dropped frames
+    const dxRaw=(v-this.x)/dt;
+    const aD=this._alpha(this.dc, dt);
+    this.dx=aD*dxRaw+(1-aD)*this.dx;
+    const cutoff=this.mc+this.beta*Math.abs(this.dx);
+    const a=this._alpha(cutoff, dt);
+    this.x=a*v+(1-a)*this.x;
+    return this.x;
+  }
+}
+const FILT={};                                    // [handIdx][landmark][axis]
+function smoothPts(idx, pts, now){
+  if(!FILT[idx]) FILT[idx]=pts.map(()=>[new OneEuro(), new OneEuro()]);
+  const f=FILT[idx];
+  return pts.map((p,i)=>({
+    x: f[i][0].filter(p.x, now),
+    y: f[i][1].filter(p.y, now),
+    z: p.z,
+  }));
+}
+
+/* ── gestures ────────────────────────────────────────── */
+const TIPS=[8,12,16,20], PIPS=[6,10,14,18];
+
+/* Hysteresis + debounce. A single threshold makes gestures flicker on and
+   off at the boundary; requiring a few consistent frames and using
+   different enter/exit thresholds makes them feel decisive. */
+const PINCH_IN=0.30, PINCH_OUT=0.42;
+const GEST_HOLD=3;
+const GSTATE={};
+function stableGesture(idx, raw){
+  const s=GSTATE[idx] || (GSTATE[idx]={cur:"", cand:"", n:0});
+  if(raw===s.cur){ s.cand=""; s.n=0; return s.cur; }
+  if(raw===s.cand){ s.n++; } else { s.cand=raw; s.n=1; }
+  if(s.n>=GEST_HOLD){ s.cur=raw; s.cand=""; s.n=0; }
+  return s.cur;
+}
+function readHand(lm, idx, now){
+  const raw=lm.map(p=>({x:(1-p.x)*cv.width, y:p.y*cv.height, z:p.z}));
+  const pts=smoothPts(idx, raw, now);
+  const span=Math.hypot(pts[0].x-pts[9].x, pts[0].y-pts[9].y)||1;
+  const pinch=Math.hypot(pts[4].x-pts[8].x, pts[4].y-pts[8].y)/span;
+  const ext=TIPS.map((tp,i)=>
+    Math.hypot(pts[tp].x-pts[0].x,pts[tp].y-pts[0].y) >
+    Math.hypot(pts[PIPS[i]].x-pts[0].x,pts[PIPS[i]].y-pts[0].y));
+  const nUp=ext.filter(Boolean).length;
+
+  // ORDER MATTERS: a fist puts thumb and index together, so it reads as a
+  // small pinch distance. Curled fingers is the stronger signal.
+  // Pinch uses hysteresis — a lower threshold to grab than to release, so
+  // it does not chatter while you hold something near the boundary.
+  const was=(GSTATE[idx]||{}).cur==="PINCH";
+  let g="";
+  if(nUp===0) g="FIST";
+  else if(pinch < (was?PINCH_OUT:PINCH_IN)) g="PINCH";
+  else if(nUp>=4) g="OPEN";
+  else if(nUp===1&&ext[0]) g="POINT";
+  g=stableGesture(idx, g);
+
+  // the pinch point is between thumb and index, not the palm centre —
+  // that is where you feel like you are holding something
+  const grip={x:(pts[4].x+pts[8].x)/2, y:(pts[4].y+pts[8].y)/2};
+
+  // wrist -> middle knuckle gives the hand's own rotation, so twisting
+  // your wrist twists whatever you are holding
+  const roll=Math.atan2(pts[9].y-pts[0].y, pts[9].x-pts[0].x);
+
+  // smoothed velocity of the grip, kept per hand across frames. Needed for
+  // throw-to-dismiss: a single frame's delta is far too noisy to trust.
+  const prev=HAND_HIST[idx];
+  let vx=0, vy=0;
+  if(prev){
+    vx = prev.vx*0.55 + (grip.x-prev.x)*0.45;
+    vy = prev.vy*0.55 + (grip.y-prev.y)*0.45;
+  }
+  HAND_HIST[idx]={x:grip.x, y:grip.y, vx, vy};
+
+  // palm velocity, separate from grip — an open hand swiping is best tracked
+  // by the palm, which stays stable while the fingers splay
+  let pvx=0;
+  if(prev && prev.px!==undefined) pvx = prev.pvx*0.6 + (pts[9].x-prev.px)*0.4;
+  HAND_HIST[idx]={x:grip.x, y:grip.y, vx, vy, px:pts[9].x, pvx};
+
+  return {idx, pts, pinch, gesture:g, grip, roll, vx, vy, pvx,
+          speed:Math.hypot(vx,vy),
+          cx:pts[9].x, cy:pts[9].y, tip:pts[8], span};
+}
+const HAND_HIST={};
+
+/* ── workspaces ──
+   Separate boards you swipe between, like desktop spaces. Swipe is an OPEN
+   palm moving fast sideways: an open hand is never a grab, so this can
+   never be confused with dragging something. */
+const BOARDS=4;
+let board=0, slide=0, lastSwipe=0;
+const boardObjects=Array.from({length:BOARDS},()=>[]);
+
+function detectSwipe(now){
+  if(now-lastSwipe < 700) return;
+  for(const h of hands){
+    if(h.gesture!=="OPEN") continue;
+    const speed=h.pvx;
+    if(Math.abs(speed) < h.span*0.30) continue;
+    lastSwipe=now;
+    boardObjects[board]=objects;
+    board=(board + (speed>0 ? 1 : -1) + BOARDS) % BOARDS;
+    objects=boardObjects[board];
+    slide=speed>0 ? 1 : -1;              // drives the slide-in animation
+    $("nobj").textContent=objects.length;
+    return;
+  }
+}
+
+function drawBoards(){
+  // dots showing which board you are on
+  const n=BOARDS, gap=16*DPR, r=4*DPR;
+  const totalW=(n-1)*gap;
+  const x0=cv.width/2-totalW/2, y=cv.height-118*DPR;
+  for(let i=0;i<n;i++){
+    ctx.beginPath(); ctx.arc(x0+i*gap, y, i===board? r : r*0.55, 0, TAU);
+    ctx.fillStyle = i===board ? `rgba(${RGB},.95)` : `rgba(${RGB},.28)`;
+    ctx.fill();
+    if(i===board && boardObjects[i].length===0 && objects.length===0){
+      ctx.strokeStyle=`rgba(${RGB},.5)`; ctx.lineWidth=DPR;
+      ctx.beginPath(); ctx.arc(x0+i*gap, y, r*2.1, 0, TAU); ctx.stroke();
+    }
+  }
+}
+
+/* ── desk mode ──
+   The two fixes that make gesture control actually usable:
+
+   CLUTCH   A mouse is not more accurate than your hand — it is more accurate
+            because you can lift it, reposition, and carry on. Absolute
+            pointing has no such thing, which is why touchscreens are poor at
+            fine work. Here: pinch engages, movement is RELATIVE, release
+            disengages. Reposition your hand and pinch again to keep going.
+            Unlimited precision from small movements.
+
+   ACCEL    Pointer acceleration, same curve a trackpad uses. Move slowly and
+            gain drops below 1 for fine control; move fast and it rises for
+            travel. One gesture covers both.
+
+   Together with a camera looking DOWN at the desk, hands rest on the surface
+   and nothing needs a raised arm — which is what actually causes fatigue.
+*/
+let deskMode=true;
+const cursor={x:0, y:0, active:false};
+let clutchAnchor=null;
+let grabWait={o:null, t:0};      // dwell timer before a pinch actually grabs
+
+const ACCEL_MIN=0.55, ACCEL_MAX=2.6, ACCEL_KNEE=9;
+function gain(speed){
+  const k=Math.min(1, speed/(ACCEL_KNEE*DPR));
+  return ACCEL_MIN + (ACCEL_MAX-ACCEL_MIN)*k*k;
+}
+
+function updateCursor(h){
+  if(!deskMode){ cursor.x=h.grip.x; cursor.y=h.grip.y; cursor.active=true; return; }
+  if(!clutchAnchor){
+    // engaging: keep the cursor where it was, do not teleport it to the hand
+    clutchAnchor={hx:h.grip.x, hy:h.grip.y};
+    if(!cursor.active){ cursor.x=h.grip.x; cursor.y=h.grip.y; cursor.active=true; }
+    return;
+  }
+  const dx=h.grip.x-clutchAnchor.hx, dy=h.grip.y-clutchAnchor.hy;
+  const g=gain(Math.hypot(dx,dy));
+  cursor.x=Math.max(0, Math.min(cv.width,  cursor.x+dx*g));
+  cursor.y=Math.max(0, Math.min(cv.height, cursor.y+dy*g));
+  clutchAnchor={hx:h.grip.x, hy:h.grip.y};
+}
+function releaseClutch(){ clutchAnchor=null; }
+
+/* ── snapping ──
+   Half the perceived precision problem disappears if targets meet you
+   halfway. Edges and centres of other objects act as magnets. */
+const SNAP=14*DPR;
+let guides=[];
+function snapPos(o, x, y){
+  guides=[];
+  let sx=x, sy=y;
+  const mine={l:x-o.w/2, r:x+o.w/2, cx:x, t:y-o.h/2, b:y+o.h/2, cy:y};
+  for(const p of objects){
+    if(p===o) continue;
+    const other={l:p.x-p.w/2, r:p.x+p.w/2, cx:p.x, t:p.y-p.h/2, b:p.y+p.h/2, cy:p.y};
+    for(const [ma,oa] of [["l","l"],["l","r"],["r","l"],["r","r"],["cx","cx"]]){
+      if(Math.abs(mine[ma]-other[oa])<SNAP){
+        sx += other[oa]-mine[ma];
+        guides.push({v:true, at:other[oa]});
+        break;
+      }
+    }
+    for(const [ma,oa] of [["t","t"],["t","b"],["b","t"],["b","b"],["cy","cy"]]){
+      if(Math.abs(mine[ma]-other[oa])<SNAP){
+        sy += other[oa]-mine[ma];
+        guides.push({v:false, at:other[oa]});
+        break;
+      }
+    }
+  }
+  return [sx, sy];
+}
+
+/* ── manipulation ────────────────────────────────────── */
+function handleHands(){
+  const pinching = hands.filter(h=>h.gesture==="PINCH");
+
+  if(hands.some(h=>h.gesture==="FIST")){
+    objects.forEach(o=>o.grab=null);
+    pendingRect=null;
+  }
+
+  // two pinches: scale + spin an object, or draw a new rectangle
+  if(pinching.length>=2){
+    const [a,b]=pinching;
+    const mid={x:(a.grip.x+b.grip.x)/2, y:(a.grip.y+b.grip.y)/2};
+    const dist=Math.hypot(a.grip.x-b.grip.x, a.grip.y-b.grip.y);
+    const ang=Math.atan2(b.grip.y-a.grip.y, b.grip.x-a.grip.x);
+
+    const target = topHit(mid.x,mid.y) || objects.find(o=>o.grab==="two");
+    if(target){
+      if(target.grab!=="two"){
+        target.grab="two";
+        target._d0=dist; target._a0=ang;
+        target._w0=target.w; target._h0=target.h; target._r0=target.rot;
+      }
+      const k=dist/(target._d0||1);
+      target.w=Math.max(30*DPR, target._w0*k);
+      target.h=Math.max(30*DPR, target._h0*k);
+      target.rot=target._r0 + (ang-target._a0);
+      target.x=mid.x; target.y=mid.y;
+      pendingRect=null;
+    } else {
+      // empty space: live rectangle preview between the two pinch points
+      pendingRect={x1:a.grip.x, y1:a.grip.y, x2:b.grip.x, y2:b.grip.y};
+    }
+    return;
+  }
+
+  // released from a two-hand draw -> commit it
+  if(pendingRect){
+    const w=Math.abs(pendingRect.x2-pendingRect.x1);
+    const h=Math.abs(pendingRect.y2-pendingRect.y1);
+    if(w>40*DPR && h>40*DPR)
+      spawn("box",(pendingRect.x1+pendingRect.x2)/2,(pendingRect.y1+pendingRect.y2)/2,w,h);
+    pendingRect=null;
+  }
+
+  objects.forEach(o=>{ if(o.grab==="two") o.grab=null; });
+
+  // one pinch: drag, and twist your wrist to spin what you are holding
+  if(pinching.length===1){
+    const h=pinching[0];
+    updateCursor(h);
+    let held=objects.find(o=>o.grab===("h"+h.idx));
+    if(!held){
+      // Dwell before grabbing. Passing a pinch over something should not
+      // pick it up — you have to mean it. 140ms is short enough to feel
+      // instant and long enough to reject an accidental brush.
+      const over=topHit(cursor.x,cursor.y);
+      if(over){
+        if(grabWait.o!==over){ grabWait={o:over, t:performance.now()}; }
+        else if(performance.now()-grabWait.t > 140){
+          held=over;
+          held.grab="h"+h.idx;
+          held._ox=held.x-cursor.x; held._oy=held.y-cursor.y;
+          held._roll0=h.roll; held._rot0=held.rot;
+          grabWait={o:null,t:0};
+        }
+      } else grabWait={o:null,t:0};
+    }
+    if(held){
+      const [sx,sy]=snapPos(held, cursor.x+held._ox, cursor.y+held._oy);
+      held.x=sx; held.y=sy;
+      // shortest angular path, so passing through ±180° does not snap
+      let d=h.roll-held._roll0;
+      while(d> Math.PI) d-=TAU;
+      while(d<-Math.PI) d+=TAU;
+      held.rot=held._rot0+d;
+      held._vx=h.vx; held._vy=h.vy;      // remember for the throw
+    }
+  } else {
+    releaseClutch();
+    guides=[];
+    grabWait={o:null,t:0};
+    // released: if the hand was moving fast, let it fly
+    objects.forEach(o=>{
+      if(typeof o.grab==="string" && o.grab.startsWith("h")){
+        const sp=Math.hypot(o._vx||0, o._vy||0);
+        if(sp > THROW_SPEED*DPR){
+          o.vx=(o._vx||0)*1.6; o.vy=(o._vy||0)*1.6;
+          o.vrot=(Math.random()-0.5)*0.14 + (o._vx||0)*0.0008;
+          o.thrown=true;
+        }
+        o.grab=null;
+      }
+    });
+  }
+}
+
+// px per frame at the moment of release. Low enough to be easy, high enough
+// that setting something down carefully does not launch it.
+const THROW_SPEED=11;
+
+/* ── clap to clear ──
+   Proximity alone is not a clap — your hands sit near each other constantly
+   while working. A clap is hands CLOSING FAST, so we require both: within
+   1.5 hand-spans AND approaching at speed. Plus a cooldown, or a single
+   clap fires on every frame the hands stay together. */
+let lastDist=null, lastClap=0;
+const shock=[];
+
+function detectClap(now){
+  if(hands.length<2){ lastDist=null; return; }
+  const [a,b]=hands;
+  const d=Math.hypot(a.cx-b.cx, a.cy-b.cy);
+  const span=(a.span+b.span)/2;
+
+  const closing = lastDist===null ? 0 : (lastDist-d);
+  lastDist=d;
+
+  if(d < span*1.5 && closing > span*0.22 && now-lastClap > 900){
+    lastClap=now;
+    const mx=(a.cx+b.cx)/2, my=(a.cy+b.cy)/2;
+    shock.push({x:mx, y:my, r:0, life:1});
+    if(objects.length){ pushUndo(); objects=[]; $("nobj").textContent=0; }
+    trails.length=0;
+    // blow the particle field outward from the point of impact
+    for(const p of P){
+      const dx=p.x-mx, dy=p.y-my, dist=Math.hypot(dx,dy)||1;
+      const f=Math.max(0, 1-dist/(Math.min(cv.width,cv.height)*0.6));
+      p.vx += (dx/dist)*34*f; p.vy += (dy/dist)*34*f;
+    }
+  }
+}
+
+function drawShock(){
+  for(let i=shock.length-1;i>=0;i--){
+    const s=shock[i];
+    s.r += 26*DPR; s.life -= 0.035;
+    if(s.life<=0){ shock.splice(i,1); continue; }
+    ctx.strokeStyle=`rgba(${RGB},${s.life*0.75})`;
+    ctx.lineWidth=(1+s.life*4)*DPR;
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,TAU); ctx.stroke();
+    ctx.strokeStyle=`rgba(255,255,255,${s.life*0.35})`;
+    ctx.lineWidth=1.4*DPR;
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r*0.62,0,TAU); ctx.stroke();
+  }
+}
+
+function physics(){
+  for(let i=objects.length-1;i>=0;i--){
+    const o=objects[i];
+    if(!o.thrown) continue;
+
+    o.x+=o.vx; o.y+=o.vy; o.rot+=o.vrot||0;
+    o.vx*=0.985; o.vy*=0.985;
+    o.vy+=0.22*DPR;                     // a little gravity so it arcs
+    o.fade=(o.fade ?? 1) - 0.012;
+
+    const m=Math.max(o.w,o.h);
+    const gone = o.fade<=0 ||
+                 o.x < -m || o.x > cv.width+m ||
+                 o.y < -m || o.y > cv.height+m;
+    if(gone){ objects.splice(i,1); $("nobj").textContent=objects.length; }
+  }
+}
+
+/* ── drawing hands ───────────────────────────────────── */
+const PALM=[0,1,5,9,13,17];
+const FINGERS=[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
+
+/* ── how much of the hand to draw ──
+   A skeleton over your hand is a debug view: your hand is already there in
+   front of you, and with a projector you would see it doubled against your
+   own shadow. So the default renders the hand's EFFECT — a soft field, a
+   precise grip cursor — rather than the hand itself.
+
+     minimal  field glow + grip cursor        (default)
+     full     skeleton too, for calibration
+     none     nothing but the particles reacting
+*/
+let handVis = "minimal";
+
+function drawField(h){
+  // the hand as a light source in the field, not an outline
+  const r = h.span * 2.6;
+  const g = ctx.createRadialGradient(h.cx, h.cy, 0, h.cx, h.cy, r);
+  const lit = h.gesture === "OPEN" ? .16 : h.gesture === "PINCH" ? .10 : .07;
+  g.addColorStop(0, `rgba(${RGB},${lit})`);
+  g.addColorStop(0.55, `rgba(${RGB},${lit * 0.35})`);
+  g.addColorStop(1, `rgba(${RGB},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(h.cx, h.cy, r, 0, TAU); ctx.fill();
+
+  // fingertips as faint points of light — enough to feel the hand's shape
+  // without drawing it
+  for (const i of [4, 8, 12, 16, 20]) {
+    const z = (i === 8 ? 5.5 : 3.4) * DPR;
+    ctx.globalAlpha = i === 8 ? .55 : .28;
+    ctx.drawImage(sprite, h.pts[i].x - z, h.pts[i].y - z, z * 2, z * 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawSkeleton(h){
+  ctx.beginPath();
+  PALM.forEach((i,k)=> k? ctx.lineTo(h.pts[i].x,h.pts[i].y)
+                        : ctx.moveTo(h.pts[i].x,h.pts[i].y));
+  ctx.closePath();
+  ctx.fillStyle=`rgba(${RGB},.10)`; ctx.fill();
+  ctx.strokeStyle=`rgba(${RGB},.45)`; ctx.lineWidth=1.4*DPR; ctx.stroke();
+
+  ctx.lineCap="round";
+  for(const f of FINGERS){
+    for(let i=0;i<f.length-1;i++){
+      const a=h.pts[f[i]], b=h.pts[f[i+1]];
+      ctx.strokeStyle=`rgba(${RGB},${.30+.14*i})`;
+      ctx.lineWidth=(5.5-i*1.1)*DPR;
+      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+    }
+  }
+  ctx.lineCap="butt";
+  for(const i of [4,8,12,16,20]){
+    const z=(i===8||i===4?7:5)*DPR;
+    ctx.drawImage(sprite, h.pts[i].x-z, h.pts[i].y-z, z*2, z*2);
+  }
+}
+
+function drawHand(h){
+  if(handVis === "none") return;
+  if(handVis === "full") drawSkeleton(h);
+  else drawField(h);
+
+  // pinch indicator: a ring that closes as the fingers meet
+  if(h.pinch<0.55){
+    const close=1-Math.min(1,h.pinch/0.55);
+    ctx.strokeStyle=`rgba(${RGB},${.25+close*.7})`;
+    ctx.lineWidth=2*DPR;
+    ctx.beginPath();
+    ctx.arc(h.grip.x,h.grip.y,(26-close*14)*DPR,0,TAU);
+    ctx.stroke();
+
+    // once closed, show the wrist angle — this is the handle you twist to
+    // rotate, and without a visible indicator nobody discovers it
+    if(close>0.72){
+      const r=30*DPR;
+      ctx.strokeStyle=`rgba(${RGB},.55)`; ctx.lineWidth=1.6*DPR;
+      ctx.beginPath();
+      ctx.arc(h.grip.x,h.grip.y,r,h.roll-0.6,h.roll+0.6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(h.grip.x+Math.cos(h.roll)*(r-7*DPR),
+                 h.grip.y+Math.sin(h.roll)*(r-7*DPR));
+      ctx.lineTo(h.grip.x+Math.cos(h.roll)*(r+7*DPR),
+                 h.grip.y+Math.sin(h.roll)*(r+7*DPR));
+      ctx.stroke();
+    }
+
+    // speed streak: shows when you are moving fast enough to throw
+    const sp=Math.hypot(h.vx,h.vy);
+    if(close>0.72 && sp>THROW_SPEED*DPR*0.6){
+      const k=Math.min(1,sp/(THROW_SPEED*DPR*2));
+      const g=ctx.createLinearGradient(h.grip.x-h.vx*5,h.grip.y-h.vy*5,
+                                       h.grip.x,h.grip.y);
+      g.addColorStop(0,`rgba(${RGB},0)`);
+      g.addColorStop(1,`rgba(255,255,255,${.5*k})`);
+      ctx.strokeStyle=g; ctx.lineWidth=3*DPR; ctx.lineCap="round";
+      ctx.beginPath();
+      ctx.moveTo(h.grip.x-h.vx*5,h.grip.y-h.vy*5);
+      ctx.lineTo(h.grip.x,h.grip.y); ctx.stroke();
+      ctx.lineCap="butt";
+    }
+  }
+}
+
+function drawObject(o){
+  const held=!!o.grab;
+  const a=o.fade ?? 1;
+  ctx.save();
+  ctx.translate(o.x,o.y); ctx.rotate(o.rot);
+
+  // motion streak behind a thrown object, so a toss reads as a toss
+  if(o.thrown){
+    const sp=Math.hypot(o.vx,o.vy);
+    if(sp>2){
+      ctx.save(); ctx.rotate(-o.rot);
+      const g=ctx.createLinearGradient(-o.vx*4,-o.vy*4,0,0);
+      g.addColorStop(0,`rgba(${RGB},0)`);
+      g.addColorStop(1,`rgba(${RGB},${.32*a})`);
+      ctx.strokeStyle=g; ctx.lineWidth=Math.min(o.w,o.h)*0.5;
+      ctx.lineCap="round";
+      ctx.beginPath(); ctx.moveTo(-o.vx*4,-o.vy*4); ctx.lineTo(0,0); ctx.stroke();
+      ctx.lineCap="butt"; ctx.restore();
+    }
+  }
+
+  ctx.fillStyle=`rgba(${RGB},${(held?.16:.08)*a})`;
+  ctx.strokeStyle=`rgba(${RGB},${(held?1:.6)*a})`;
+  ctx.lineWidth=(held?2.6:1.7)*DPR;
+
+  if(o.kind==="circle"){
+    ctx.beginPath(); ctx.ellipse(0,0,o.w/2,o.h/2,0,0,TAU); ctx.fill(); ctx.stroke();
+  } else if(o.kind==="ring"){
+    ctx.beginPath(); ctx.ellipse(0,0,o.w/2,o.h/2,0,0,TAU); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0,0,o.w/3,o.h/3,0,0,TAU); ctx.stroke();
+  } else if(o.kind==="tri"){
+    ctx.beginPath(); ctx.moveTo(0,-o.h/2); ctx.lineTo(o.w/2,o.h/2);
+    ctx.lineTo(-o.w/2,o.h/2); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.rect(-o.w/2,-o.h/2,o.w,o.h); ctx.fill(); ctx.stroke();
+    // corner ticks, so rotation is readable at a glance
+    const c=Math.min(o.w,o.h)*0.16;
+    ctx.beginPath();
+    [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([sx,sy])=>{
+      ctx.moveTo(sx*o.w/2, sy*o.h/2 - sy*c); ctx.lineTo(sx*o.w/2, sy*o.h/2);
+      ctx.lineTo(sx*o.w/2 - sx*c, sy*o.h/2);
+    });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* ── loop ────────────────────────────────────────────── */
+function step(){
+  const now=performance.now(), dt=now-lastT; lastT=now; t+=.008;
+  fps=fps*.9+(1000/Math.max(1,dt))*.1;
+
+  if(landmarker && video.readyState>=2){
+    try{ hands=(landmarker.detectForVideo(video,now).landmarks||[])
+                 .map((lm,i)=>readHand(lm,i,now)); }
+    catch(e){}
+  }
+  $("nhands").textContent=hands.length;
+  $("fps").textContent=Math.round(fps);
+  $("gesture").textContent=hands.map(h=>h.gesture).filter(Boolean).join("  ");
+
+  detectClap(now);
+  detectSwipe(now);
+  handleHands();
+  physics();
+
+  for(const h of hands)
+    if(drawMode && h.gesture==="POINT") trails.push({x:h.tip.x,y:h.tip.y,life:1});
+  trails=trails.filter(tr=>(tr.life-=.005)>0);
+
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.globalCompositeOperation="lighter";
+
+  const frozen=hands.some(h=>h.gesture==="FIST");
+  for(const p of P){
+    if(!frozen){
+      p.vx+=(p.hx-p.x)*.005; p.vy+=(p.hy-p.y)*.005;
+      for(const h of hands){
+        // INTENT, NOT PRESENCE.
+        // An open hand is what a resting hand looks like, so reacting to it
+        // meant the field churned whenever a hand was merely visible. Now a
+        // still hand does nothing however long it sits there — you have to
+        // actually sweep to push the field. Pinch still pulls, because that
+        // is unambiguously deliberate.
+        const moving = Math.min(1, h.speed/(h.span*0.16));
+        if(h.gesture==="OPEN" && moving < 0.25) continue;
+
+        const dx=p.x-h.cx, dy=p.y-h.cy, d=Math.hypot(dx,dy)||1;
+        const reach=h.span*3.2;
+        if(d<reach){
+          const f=1-d/reach;
+          const force = h.gesture==="OPEN"  ?  0.55*f*moving
+                      : h.gesture==="PINCH" ? -0.30*f
+                      : 0;
+          if(force){ p.vx+=(dx/d)*force; p.vy+=(dy/d)*force;
+                     p.vx+=(-dy/d)*f*.10; p.vy+=(dx/d)*f*.10; }
+        }
+      }
+      p.vx*=.86; p.vy*=.86; p.x+=p.vx; p.y+=p.vy;   // heavier damping, settles faster
+    }
+    if(!p.on) continue;
+    const fl=.4+.6*Math.abs(Math.sin(t*2+p.ph)), z=p.s*DPR*3;
+    ctx.globalAlpha=Math.min(1,fl*(frozen?.5:1));
+    ctx.drawImage(sprite,p.x-z/2,p.y-z/2,z,z);
+  }
+  ctx.globalAlpha=1;
+
+  for(const tr of trails){
+    const z=7*DPR*tr.life; ctx.globalAlpha=tr.life*.9;
+    ctx.drawImage(sprite,tr.x-z/2,tr.y-z/2,z,z);
+  }
+  ctx.globalAlpha=1;
+
+  // board change slides the contents in from the side it came from
+  if(Math.abs(slide) > 0.002){
+    ctx.save();
+    ctx.translate(slide*cv.width*0.35, 0);
+    slide *= 0.82;
+  }
+  objects.forEach(drawObject);
+  if(Math.abs(slide) > 0.002) ctx.restore(); else slide=0;
+
+  if(pendingRect){
+    const {x1,y1,x2,y2}=pendingRect;
+    ctx.setLineDash([9*DPR,7*DPR]);
+    ctx.strokeStyle=`rgba(${RGB},.75)`; ctx.lineWidth=2*DPR;
+    ctx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.abs(y2-y1));
+    ctx.setLineDash([]);
+  }
+
+  // alignment guides while snapping
+  ctx.setLineDash([6*DPR,6*DPR]);
+  ctx.strokeStyle=`rgba(255,255,255,.45)`; ctx.lineWidth=DPR;
+  for(const g of guides){
+    ctx.beginPath();
+    if(g.v){ ctx.moveTo(g.at,0); ctx.lineTo(g.at,cv.height); }
+    else   { ctx.moveTo(0,g.at); ctx.lineTo(cv.width,g.at); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  hands.forEach(drawHand);
+
+  // the clutch cursor — in desk mode this is the pointer, not your hand
+  if(deskMode && cursor.active){
+    const engaged=!!clutchAnchor;
+    ctx.strokeStyle=`rgba(${RGB},${engaged?.95:.4})`;
+    ctx.lineWidth=(engaged?2.2:1.4)*DPR;
+    ctx.beginPath(); ctx.arc(cursor.x,cursor.y,(engaged?9:13)*DPR,0,TAU); ctx.stroke();
+    const z=4*DPR;
+    ctx.globalAlpha=engaged?1:.5;
+    ctx.drawImage(sprite,cursor.x-z,cursor.y-z,z*2,z*2);
+    ctx.globalAlpha=1;
+  }
+
+  drawShock();
+  drawBoards();
+
+  ctx.globalCompositeOperation="source-over";
+  if(running) requestAnimationFrame(step);
+}
+
+/* ── input ───────────────────────────────────────────── */
+const KINDS=["box","circle","ring","tri"];
+$("inp").addEventListener("keydown",e=>{
+  if(e.key!=="Enter") return;
+  const v=e.target.value.trim(); e.target.value="";
+  if(!v) return;
+  const low=v.toLowerCase();
+  if(low==="clear"){ pushUndo(); objects=[]; trails=[]; currentText="";
+                     applyTargets(); $("nobj").textContent=0; return; }
+  if(low==="undo"){ undo(); return; }
+  if(KINDS.includes(low)){ spawn(low); return; }
+  // "3 circle" or "circle x3"
+  const m=low.match(/^(\d+)\s+(\w+)$/) || low.match(/^(\w+)\s*x\s*(\d+)$/);
+  if(m){
+    const kind=KINDS.includes(m[2])?m[2]:KINDS.includes(m[1])?m[1]:null;
+    const n=parseInt(KINDS.includes(m[2])?m[1]:m[2],10);
+    if(kind && n>0 && n<=24){ for(let i=0;i<n;i++) spawn(kind); return; }
+  }
+  currentText=v; applyTargets();
+});
+addEventListener("keydown",e=>{
+  if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="z"){ e.preventDefault(); undo(); }
+});
+$("spawnBtn").onclick=()=>spawn("box");
+$("drawBtn").onclick=()=>{drawMode=!drawMode;
+  $("drawBtn").textContent="Draw: "+(drawMode?"on":"off");
+  $("drawBtn").classList.toggle("on",drawMode);};
+$("handBtn").onclick=()=>{
+  const modes=["minimal","full","none"];
+  handVis=modes[(modes.indexOf(handVis)+1)%modes.length];
+  $("handBtn").textContent="Hands: "+handVis;
+};
+$("deskBtn").onclick=()=>{
+  deskMode=!deskMode; releaseClutch(); cursor.active=false;
+  $("deskBtn").classList.toggle("on",deskMode);
+  $("deskBtn").textContent = deskMode ? "Desk mode" : "Direct mode";
+};
+$("camBtn").onclick=()=>video.classList.toggle("hide");
+$("clearBtn").onclick=()=>{objects=[];trails=[];currentText="";applyTargets();
+  $("nobj").textContent=0;};
+
+/* mouse fallback so it is usable without a camera */
+let mouseGrab=null;
+cv.addEventListener("mousedown",e=>{
+  const x=e.clientX*DPR,y=e.clientY*DPR;
+  mouseGrab=topHit(x,y);
+  if(mouseGrab){mouseGrab.grab="mouse";mouseGrab._ox=mouseGrab.x-x;mouseGrab._oy=mouseGrab.y-y;}
+});
+addEventListener("mousemove",e=>{
+  if(!mouseGrab) return;
+  mouseGrab.x=e.clientX*DPR+mouseGrab._ox; mouseGrab.y=e.clientY*DPR+mouseGrab._oy;
+});
+addEventListener("mouseup",()=>{ if(mouseGrab){mouseGrab.grab=null;mouseGrab=null;} });
+
+/* ── startup ─────────────────────────────────────────── */
+function begin(){
+  $("msg").style.display="none";
+  running=true; lastT=performance.now();
+  resize();
+  spawn("box");
+  requestAnimationFrame(step); $("inp").focus();
+}
+$("skip").onclick=begin;
+$("start").onclick=async()=>{
+  const p=$("msg").querySelector("p");
+  try{
+    p.innerHTML="Loading hand model&hellip;";
+    const {HandLandmarker,FilesetResolver}=
+      await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14");
+    const vision=await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    landmarker=await HandLandmarker.createFromOptions(vision,{
+      baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/"+
+        "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate:"GPU"},
+      runningMode:"VIDEO", numHands:2});
+    p.innerHTML="Requesting camera&hellip;";
+    video.srcObject=await navigator.mediaDevices.getUserMedia({
+      video:{width:640,height:480,facingMode:"user"}});
+    await video.play();
+    begin();
+  }catch(e){
+    p.innerHTML=`Could not start: <b style="color:#ff5c5c">${e.message}</b><br><br>`+
+      `Camera needs localhost or HTTPS. Keyboard and mouse still work.`;
+  }
+};
+</script>
+</body></html>

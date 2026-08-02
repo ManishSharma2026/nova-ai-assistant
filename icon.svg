@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#04060b"/>
+  <g fill="none" stroke="#48caff" stroke-linecap="round">
+    <circle cx="256" cy="256" r="196" stroke-opacity=".18" stroke-width="3"/>
+    <circle cx="256" cy="256" r="168" stroke-opacity=".28" stroke-width="2"
+            stroke-dasharray="14 10"/>
+    <circle cx="256" cy="256" r="132" stroke-opacity=".95" stroke-width="9"/>
+    <circle cx="256" cy="256" r="104" stroke-opacity=".35" stroke-width="2"/>
+    <circle cx="256" cy="256" r="74"  stroke-opacity=".8"  stroke-width="3"/>
+    <path d="M256 40 v26 M256 446 v26 M40 256 h26 M446 256 h26"
+          stroke-opacity=".55" stroke-width="5"/>
+    <path d="M118 118 a196 196 0 0 1 46-34" stroke-opacity=".5" stroke-width="5"/>
+    <path d="M394 394 a196 196 0 0 1-46 34" stroke-opacity=".5" stroke-width="5"/>
+  </g>
+  <circle cx="256" cy="256" r="66" fill="#060a12"/>
+  <circle cx="256" cy="256" r="66" fill="none" stroke="#48caff"
+          stroke-opacity=".9" stroke-width="2"/>
+  <text x="256" y="266" text-anchor="middle" font-family="-apple-system,Helvetica,sans-serif"
+        font-size="34" font-weight="200" letter-spacing="6" fill="#eaf7ff">CASS</text>
+</svg>

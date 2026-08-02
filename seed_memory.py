@@ -28,6 +28,7 @@ import memory
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PERSONA_FILE = os.path.join(BASE_DIR, "nova_persona.md")
+CHARACTER_FILE = os.path.join(BASE_DIR, "nova_character.md")
 
 
 # ── layer 1: structured facts ─────────────────────────────────────────────
@@ -164,6 +165,21 @@ def seed(overwrite: bool = False) -> None:
 def load_persona() -> str:
     try:
         with open(PERSONA_FILE, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+def load_character() -> str:
+    """
+    Who Nova is, as opposed to who Manish is.
+
+    Deliberately a separate file: this one contains nothing personal, so it can
+    be committed and version-controlled while nova_persona.md stays out of the
+    repo. It also means tone can be edited without touching personal facts.
+    """
+    try:
+        with open(CHARACTER_FILE, "r", encoding="utf-8") as f:
             return f.read()
     except Exception:
         return ""

@@ -5,6 +5,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#04060b">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon.svg">
+<meta name="apple-mobile-web-app-title" content="Cass">
 <title>Nova</title>
 <style>
 :root{--accent:72,202,255;--alert:72,202,255;--bg:#04060b;
@@ -40,6 +43,22 @@ body{background:var(--bg);color:var(--txt);
 .app[data-view="deep"] .hp-bl{transform:rotateY(19deg) rotateZ(2deg);transition-delay:.16s}
 .app[data-view="deep"] .hp-tr{transform:rotateY(-19deg) rotateZ(2.2deg);transition-delay:.11s}
 .app[data-view="deep"] .hp-br{transform:rotateY(-19deg) rotateZ(-2deg);transition-delay:.21s}
+.hp-bm{bottom:16vh;left:50%;transform:translate(-50%,26px) rotateX(9deg)}
+.app[data-view="deep"] .hp-bm{transform:translate(-50%,0) rotateX(9deg);transition-delay:.26s}
+.hp-bm::after{display:none}
+@media(max-height:820px){.hp-bm{display:none}}
+
+/* budget bar — how far through the month's money you are */
+.gauge{height:6px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden;
+ position:relative;margin:3px 0 2px}
+.gauge i{display:block;height:100%;background:rgb(var(--accent));
+ box-shadow:0 0 8px rgba(var(--accent),.7);transition:width .6s ease}
+.gauge i.over{background:#ff5c5c;box-shadow:0 0 8px rgba(255,92,92,.7)}
+.gauge b{position:absolute;top:-2px;bottom:-2px;width:1px;background:#fff;opacity:.55}
+.finrow{display:flex;justify-content:space-between;font-size:11px;
+ font-family:ui-monospace,Menlo,monospace;padding:2px 0}
+.finrow span:first-child{color:var(--muted);text-transform:uppercase;
+ font-size:9px;letter-spacing:.1em}
 
 /* vertical spine label, as on SYSTEM DIAGNOSTICS / DSK STATUS */
 .spine{writing-mode:vertical-rl;text-orientation:mixed;font-size:8.5px;
@@ -156,8 +175,11 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .app[data-view="deep"] .corebtn{box-shadow:0 0 0 1px rgba(var(--accent),.28)}
 
 #log{flex:none;max-height:26vh;overflow-y:auto;display:flex;flex-direction:column;
- gap:7px;padding:4px 2px 10px;transition:max-height .5s}
+ gap:7px;padding:4px 2px 10px;transition:max-height .5s,opacity .35s}
 .app.empty #log{max-height:0;padding:0}
+/* Deep dive is for reading instruments, not conversation — the transcript
+   competes with the panels for attention. It comes back on the way out. */
+.app[data-view="deep"] #log{max-height:0;padding:0;opacity:0;pointer-events:none}
 .m{padding:9px 12px;border-radius:13px;max-width:84%;font-size:14px;
  white-space:pre-wrap;word-wrap:break-word;animation:fi .3s ease}
 @keyframes fi{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
@@ -169,6 +191,11 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .brief .k{font-size:9.5px;letter-spacing:.18em;color:rgb(var(--accent));
  margin-bottom:5px;font-weight:700}
 .tool{font-size:10.5px;color:var(--muted);align-self:flex-start;padding-left:4px}
+.deeplink{align-self:flex-start;background:rgba(var(--accent),.16);
+ border:1px solid rgba(var(--accent),.45);color:rgb(var(--accent));
+ font:inherit;font-size:13px;padding:9px 16px;border-radius:11px;
+ cursor:pointer;margin-top:2px;animation:fi .3s ease}
+.deeplink:active{background:rgb(var(--accent));color:#04060b}
 
 .cmd{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.05);
  border:1px solid rgba(var(--accent),.3);border-radius:14px;padding:9px 11px;
@@ -183,6 +210,26 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .mic.rec{background:rgb(var(--accent));color:#000;animation:pl 1.2s infinite}
 @keyframes pl{0%,100%{box-shadow:0 0 0 0 rgba(var(--accent),.55)}
  50%{box-shadow:0 0 0 9px rgba(var(--accent),0)}}
+/* Hands-free armed but not yet triggered: present, not shouting. A steady
+   full-brightness mic would read as "recording you right now", which is the
+   wrong signal when it is only waiting for its name. */
+.mic.armed{background:rgba(var(--accent),.28);animation:brz 3.4s ease-in-out infinite}
+@keyframes brz{0%,100%{opacity:.55}50%{opacity:1}}
+.mic.hot{background:rgb(var(--accent));color:#04060b}
+.mic[disabled]{opacity:.3;cursor:default;animation:none}
+/* Heard the wake word — echo it back so you know it caught, before the
+   answer arrives. Silence here is indistinguishable from a dead mic. */
+/* Which brain answered. Deliberately quiet — useful when you look for it,
+   invisible when you are not. Green for local because that is the good
+   outcome: fast, free, and nothing left the machine. */
+.route{font-size:9px;letter-spacing:.13em;text-transform:uppercase;
+ font-family:ui-monospace,Menlo,monospace;margin:-2px 0 6px 2px;opacity:.5}
+.route.loc{color:#4ade80}
+.route.cld{color:rgba(var(--accent),.9)}
+
+.wake{font-size:11px;letter-spacing:.14em;color:rgb(var(--accent));
+ text-align:center;height:13px;margin-top:5px;opacity:0;transition:opacity .18s;flex:none}
+.wake.on{opacity:.85}
 .hints{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;justify-content:center;flex:none}
 .hint{font-size:11px;color:var(--muted);background:rgba(255,255,255,.04);
  border:1px solid var(--brd);border-radius:7px;padding:5px 9px;cursor:pointer}
@@ -191,7 +238,7 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
  font-size:12px;text-align:center;padding:6px;z-index:50;display:none}
 </style></head>
 <body>
-<div class="offline" id="off">Can't reach Nova — is the server running?</div>
+<div class="offline" id="off">Can't reach Cass — is the server running?</div>
 <div class="app" id="app" data-mode="boot" data-view="focus">
 
   <div class="hud">
@@ -231,13 +278,20 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
         <div class="card"><div class="kicker">Brains</div><div id="prov"></div></div>
       </div>
     </div>
+
+    <div class="hp hp-bm">
+      <div class="spine">Capital</div>
+      <div class="hpbody">
+        <div class="card"><div class="kicker">Month</div><div id="fin"></div></div>
+      </div>
+    </div>
   </div>
 
   <div class="col center">
     <div class="orbstage"><div class="orbwrap">
       <canvas class="orb" id="orb"></canvas>
       <div class="otxt">
-        <div class="oname">NOVA</div>
+        <div class="oname">CASS</div>
         <div class="osub" id="osub">CONNECTING</div>
       </div>
       <!-- The core is the control. Sized to match the drawn disc
@@ -248,9 +302,11 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
     <div id="log"></div>
 
     <div class="cmd">
-      <button class="mic" id="mic" title="Speak">&#127908;</button>
-      <input id="inp" placeholder="Ask Nova&hellip;" autocomplete="off" enterkeyhint="send">
+      <button class="mic" id="mic" title="Hands-free listening">&#127908;</button>
+      <input id="inp" placeholder="Ask Cass&hellip;" autocomplete="off" enterkeyhint="send">
+      <button class="mic" id="spk" title="Nova speaks replies">&#128266;</button>
     </div>
+    <div class="wake" id="wake"></div>
     <div class="hints">
       <div class="hint" data-q="Plan my day">Plan my day</div>
       <div class="hint" data-q="What am I forgetting?">What am I forgetting?</div>
@@ -262,7 +318,13 @@ canvas.orb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 </div>
 
 <script>
+// The token arrives in the URL once, then the server sets an HttpOnly cookie
+// and we scrub it from the address bar — so it stops sitting in browser
+// history. Subsequent requests authenticate by cookie with no token in sight.
 const T = new URLSearchParams(location.search).get("t") || "";
+if (T && history.replaceState) {
+  history.replaceState({}, "", location.pathname);
+}
 const $ = id => document.getElementById(id);
 const app = $("app"), log = $("log");
 let MODE = "boot", BOOT = 0, ONLINE = false, BUSY = false;
@@ -284,6 +346,32 @@ function bubble(cls, txt){
   setTimeout(resize, 520);           // re-fit the canvas after the transition
   return d;
 }
+/* Deep links Nova can hand you as a button. A page may follow these when YOU
+   tap — never on its own, which is the whole iOS security model. */
+const APP_LINKS = {
+  youtube: "youtube://", spotify: "spotify://", maps: "maps://",
+  music: "music://", photos: "photos-redirect://", messages: "sms:",
+  mail: "message://", notes: "mobilenotes://", calendar: "calshow://",
+};
+
+function offerDeepLink(answer){
+  const low = (answer || "").toLowerCase();
+  let url = "", label = "";
+  for (const [name, scheme] of Object.entries(APP_LINKS)){
+    if (low.includes(name)){ url = scheme; label = name; break; }
+  }
+  const m = low.match(/https?:\/\/\S+/);
+  if (m){ url = m[0]; label = "link"; }
+  if (!url) return;
+
+  const b = document.createElement("button");
+  b.className = "deeplink";
+  b.textContent = "Open " + label;
+  b.onclick = () => { location.href = url; };
+  log.appendChild(b);
+  log.scrollTop = log.scrollHeight;
+}
+
 function setMode(m){
   MODE = m; app.dataset.mode = m;
   const L = {idle:"", thinking:"WORKING", listening:"LISTENING", speaking:"RESPONDING"};
@@ -306,9 +394,44 @@ async function ask(text){
       const t = document.createElement("div");
       t.className = "tool"; t.textContent = "used: " + j.tools.join(", ");
       log.appendChild(t);
+
+      // If Nova wanted to open something on the phone and you are HOLDING
+      // the phone, a tappable link beats a push notification — one tap
+      // instead of push, notification, tap. iOS still requires the tap;
+      // this just removes the round trip.
+      if (j.tools.includes("phone_open")) offerDeepLink(j.answer || "");
+
+      // Anything that changed state gets an immediate panel refresh. The
+      // 20-second poll meant completing a task left it sitting on screen,
+      // and you cannot tell "it worked, the display is stale" from "it
+      // silently failed" — so the panel has to move when the thing moves.
+      const CHANGED = ["add_task","complete_task","remove_task","phone_task",
+                       "create_event","remember","forget","log_application",
+                       "propose_memory_update","trash_file","write_file",
+                       "make_folder"];
+      if (j.tools.some(t => CHANGED.includes(t))) refresh();
     }
-    setMode("speaking");
-    setTimeout(()=>setMode("idle"), 1400);
+    // Which brain answered. Shown on every reply, because "it runs local
+    // unless it needs help" is only reassuring if you can watch it happen.
+    const r = j.route || {};
+    if (r.by){
+      const tag = document.createElement("div");
+      tag.className = "route " + (r.by === "local" ? "loc" : "cld");
+      tag.textContent = r.by === "local"
+        ? "on your Mac"
+        : (r.escalated ? "local struggled — used " + (r.model || "cloud")
+                       : (r.model || "cloud"));
+      log.appendChild(tag);
+    }
+
+    const answer = j.answer || "";
+    if (answer && VOICE_ON){
+      say(answer);          // say() owns mode and the follow-up window from here
+    } else {
+      setMode("speaking");
+      setTimeout(()=>setMode("idle"), 1400);
+      openFollowUp();       // muted, so the window starts now
+    }
     refresh();
   } catch(e){
     wait.textContent = "Couldn't reach Nova. " + e.message;
@@ -331,22 +454,300 @@ function toggleDeep(force){
 $("deep").onclick = () => toggleDeep();
 $("corebtn").onclick = () => toggleDeep();   // the orb itself is the control
 
-/* ── voice, where the browser supports it ─────────────── */
+/* ── Nova's voice out ─────────────────────────────────────
+   Two paths. The server renders Kokoro and we play the WAV — same voice you
+   get in the terminal. If that 503s (Kokoro not installed) we drop to the
+   browser's own synthesiser: noticeably more robotic, but never mute.
+   Speaking must suspend the mic, or she hears herself and answers herself. */
+let VOICE_ON = localStorage.getItem("nova.voice") !== "0";
+let SPEAKING = false;
+let audioEl = null;
+
+function paintSpk(){
+  $("spk").classList.toggle("hot", VOICE_ON);
+  $("spk").innerHTML = VOICE_ON ? "&#128266;" : "&#128263;";
+  $("spk").title = VOICE_ON ? "Nova speaks replies (on)" : "Nova is muted";
+}
+
+/* Picking the voice is a race, and losing it is why Nova has been switching
+   between a man and a woman mid-conversation. speechSynthesis.getVoices()
+   returns [] until the browser has loaded its voice list asynchronously — so
+   the FIRST reply got voice=null and used the system default (Samantha, female
+   on macOS), and every later reply found Daniel and sounded like someone else.
+   Resolve it once, up front, and reuse that same voice forever. */
+let pickedVoice = null;
+
+function pickVoice(){
+  if (!window.speechSynthesis) return null;
+  const vs = speechSynthesis.getVoices();
+  if (!vs.length) return null;                 // not loaded yet; try again later
+  pickedVoice =
+       vs.find(v => /^en/i.test(v.lang) && /daniel/i.test(v.name))
+    || vs.find(v => /^en/i.test(v.lang) && /(arthur|oliver|alex|fred|rishi)/i.test(v.name))
+    || vs.find(v => /en-GB/i.test(v.lang))
+    || vs.find(v => /^en/i.test(v.lang))
+    || vs[0];
+  return pickedVoice;
+}
+
+if (window.speechSynthesis){
+  pickVoice();
+  // Fires once the list is ready. Without this the first utterance is a
+  // different person to all the others.
+  speechSynthesis.addEventListener("voiceschanged", pickVoice);
+}
+
+function browserSay(text, retried){
+  if (!window.speechSynthesis) return finishSpeaking();
+
+  if (!pickedVoice && !pickVoice() && !retried){
+    // Voices genuinely not ready. Waiting a beat and speaking in the right
+    // voice beats speaking immediately in the wrong one.
+    return setTimeout(() => browserSay(text, true), 250);
+  }
+
+  const u = new SpeechSynthesisUtterance(text);
+  // Match Kokoro's NOVA_VOICE_SPEED (0.92). When these differ, replies that
+  // fall back to the browser arrive noticeably faster than server-rendered
+  // ones — which is why the pace seemed to change at random between answers.
+  u.rate = 1.0; u.pitch = 0.92;
+  if (pickedVoice){ u.voice = pickedVoice; u.lang = pickedVoice.lang; }
+  u.onend = u.onerror = finishSpeaking;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+/* Neither speechSynthesis nor <audio> is trustworthy about telling you it
+   finished — Chrome's onend is famously flaky, and a failed decode can leave
+   both silent. If we waited on those events alone, one miss would leave
+   SPEAKING stuck true and the mic shut for the rest of the session. So we
+   also arm a timer sized to the text and recover from it. */
+let sayWatchdog = null;
+
+function armWatchdog(text){
+  clearTimeout(sayWatchdog);
+  const secs = Math.min(60, text.length / 12 + 4);   // ~12 chars/sec, plus slack
+  sayWatchdog = setTimeout(() => {
+    if (SPEAKING) finishSpeaking();
+  }, secs * 1000);
+}
+
+/* Stop mid-sentence. Used when you talk over him. */
+function stopSpeaking(){
+  try { if (audioEl) audioEl.pause(); } catch(e){}
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch(e){}
+  finishSpeaking();
+}
+
+function finishSpeaking(){
+  clearTimeout(sayWatchdog);
+  nowSaying = "";
+  SPEAKING = false;
+  if (MODE === "speaking") setMode("idle");
+  // The follow-up window starts when she stops talking, not when the answer
+  // arrived — otherwise a long reply eats the whole window before you can
+  // open your mouth.
+  openFollowUp();
+  // Give the speakers a beat to fall silent before the mic reopens, otherwise
+  // the tail of her own sentence lands in the next transcript.
+  setTimeout(resumeListening, 350);
+}
+
+/* What Cass is saying right now, so we can tell his voice from yours when
+   both are on the mic at once. */
+let nowSaying = "";
+
+async function say(text){
+  if (!VOICE_ON || !text) return;
+  // NOT stopListening() any more. Cutting the mic while he speaks made
+  // barge-in impossible — you had to wait for him to finish before you could
+  // say anything, which is the single thing that makes talking to an
+  // assistant feel like operating a machine rather than having a
+  // conversation. The mic stays open; echo cancellation and the similarity
+  // check in heard() stop him hearing himself.
+  SPEAKING = true; nowSaying = text; setMode("speaking");
+  armWatchdog(text);
+  resumeListening();
+
+  try {
+    const url = "/say?text=" + encodeURIComponent(text.slice(0, 2000))
+              + (T ? "&t=" + encodeURIComponent(T) : "");
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("no server tts");
+    const blob = await r.blob();
+    if (audioEl){ audioEl.pause(); URL.revokeObjectURL(audioEl.src); }
+    audioEl = new Audio(URL.createObjectURL(blob));
+    audioEl.onended = audioEl.onerror = finishSpeaking;
+    await audioEl.play();
+  } catch(e){
+    browserSay(text);
+  }
+}
+
+$("spk").onclick = () => {
+  VOICE_ON = !VOICE_ON;
+  localStorage.setItem("nova.voice", VOICE_ON ? "1" : "0");
+  if (!VOICE_ON){
+    if (audioEl) audioEl.pause();
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    finishSpeaking();
+  }
+  paintSpk();
+};
+paintSpk();
+
+/* ── hands-free listening ─────────────────────────────────
+   Continuous recognition, gated on the wake word so the room can be noisy
+   without Nova reacting to every sentence. After she answers there is a short
+   window where you can just talk — having to say her name before every single
+   follow-up is what makes these things tiring to use. */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Longest first: the regex is scanned left to right, so "hey cass" must win
+// over bare "cass" or "hey" gets left glued to the front of your question.
+// Deliberately excluded: cash, class, cast, cats — near-homophones that would
+// fire every time you talk about money or a lecture.
+const WAKE = /\b(hey\s+cass?(ian)?|ok(ay)?\s+cass?|cassian|cass|kass)\b/i;
+const FOLLOW_MS = 9000;
+
+let HANDS = localStorage.getItem("nova.hands") === "1";
+let rec = null, RUNNING = false, WANT = false, followUntil = 0;
+
+function openFollowUp(){
+  if (HANDS) followUntil = Date.now() + FOLLOW_MS;
+}
+
+function paintMic(){
+  const m = $("mic");
+  m.classList.toggle("armed", HANDS && !SPEAKING);
+  m.title = HANDS ? "Hands-free on — say “Nova…”" : "Hands-free off";
+}
+
+function flash(msg){
+  const w = $("wake");
+  w.textContent = msg; w.classList.add("on");
+  clearTimeout(flash._t);
+  flash._t = setTimeout(() => w.classList.remove("on"), 2200);
+}
+
+function startListening(){
+  // SPEAKING is no longer a reason to stay shut — that is what allows you to
+  // cut in mid-sentence.
+  if (!SR || !HANDS || RUNNING) return;
+  WANT = true;
+  try { rec.start(); } catch(e){}     // start() throws if already starting
+}
+function stopListening(){
+  WANT = false;
+  if (rec && RUNNING){ try { rec.stop(); } catch(e){} }
+}
+function resumeListening(){ if (HANDS) startListening(); }
+
+/* Is this transcript just Cass's own voice coming back through the mic?
+   Echo cancellation catches most of it, but speakers at volume still leak.
+   Comparing word overlap against what he is currently saying is cheap and
+   good enough: your interruption will not happen to be his sentence. */
+function isEcho(said){
+  if (!SPEAKING || !nowSaying) return false;
+  const words = s => new Set(s.toLowerCase().match(/[a-z']+/g) || []);
+  const heardW = words(said), mineW = words(nowSaying);
+  if (heardW.size === 0) return true;
+  let shared = 0;
+  for (const w of heardW) if (mineW.has(w)) shared++;
+  return shared / heardW.size > 0.6;
+}
+
+function heard(text){
+  const raw = (text || "").trim();
+  if (!raw) return;
+
+  if (isEcho(raw)) return;            // his own voice, not yours
+
+  // You talked over him. Stop, and treat what you said as the new turn —
+  // no wake word needed, because interrupting IS addressing him.
+  if (SPEAKING){
+    stopSpeaking();
+    const m0 = raw.match(WAKE);
+    const cmd0 = m0
+      ? raw.slice(m0.index + m0[0].length).replace(/^[\s,.:;!?-]+/, "").trim()
+      : raw;
+    if (cmd0.length > 1){
+      flash("“" + cmd0.slice(0, 48) + "”");
+      followUntil = 0;
+      ask(cmd0);
+    }
+    return;
+  }
+
+  const m = raw.match(WAKE);
+  let cmd = "";
+
+  if (m){
+    cmd = raw.slice(m.index + m[0].length).replace(/^[\s,.:;!?-]+/, "").trim();
+    // Just her name and nothing else: acknowledge and hold the door open
+    // rather than sending an empty question to the model.
+    if (!cmd){ flash("LISTENING…"); followUntil = Date.now() + FOLLOW_MS; return; }
+  } else if (Date.now() < followUntil){
+    cmd = raw;                        // follow-up, no wake word needed
+  } else {
+    return;                           // not addressed to Nova — ignore
+  }
+
+  followUntil = 0;
+  flash("“" + cmd.slice(0, 48) + "”");
+  ask(cmd);
+}
+
+/* Ask for the mic with echo cancellation on. Without this, leaving the mic
+   open while Cass talks means the recogniser transcribes him — the browser's
+   AEC subtracts the output signal from the input, which is what makes
+   barge-in workable at all. SpeechRecognition opens its own stream, but
+   requesting this first sets the constraint on the device. */
+if (navigator.mediaDevices?.getUserMedia){
+  navigator.mediaDevices.getUserMedia({audio:{
+    echoCancellation:true, noiseSuppression:true, autoGainControl:true
+  }}).then(s => s.getTracks().forEach(t => t.stop())).catch(()=>{});
+}
+
 if (SR){
-  const rec = new SR();
-  rec.lang = "en-US"; rec.interimResults = false;
-  let on = false;
-  $("mic").onclick = () => {
-    if (on){ rec.stop(); return; }
-    try { rec.start(); } catch(e){}
+  rec = new SR();
+  rec.lang = "en-US";
+  rec.continuous = true;
+  rec.interimResults = false;
+
+  rec.onstart = () => { RUNNING = true; paintMic(); };
+  rec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++){
+      if (e.results[i].isFinal) heard(e.results[i][0].transcript);
+    }
   };
-  rec.onstart = () => { on = true; $("mic").classList.add("rec"); setMode("listening"); };
-  rec.onend   = () => { on = false; $("mic").classList.remove("rec");
-                        if (MODE === "listening") setMode("idle"); };
-  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = e => {
+    // "no-speech" and "aborted" are routine in continuous mode; only a denied
+    // mic is worth surrendering over, and it will not fix itself on retry.
+    if (e.error === "not-allowed" || e.error === "service-not-allowed"){
+      HANDS = false; localStorage.setItem("nova.hands", "0");
+      flash("MIC BLOCKED"); paintMic();
+    }
+  };
+  rec.onend = () => {
+    RUNNING = false; paintMic();
+    // Chrome ends the session every ~60s regardless. Restarting is what makes
+    // "always listening" actually always.
+    if (WANT && HANDS) setTimeout(() => { try { rec.start(); } catch(e){} }, 250);
+  };
+
+  $("mic").onclick = () => {
+    HANDS = !HANDS;
+    localStorage.setItem("nova.hands", HANDS ? "1" : "0");
+    if (HANDS){ startListening(); flash("SAY “NOVA”"); }
+    else { stopListening(); flash("HANDS-FREE OFF"); }
+    paintMic();
+  };
+
+  paintMic();
+  if (HANDS) startListening();
 } else {
-  $("mic").style.display = "none";
+  $("mic").disabled = true;
+  $("mic").title = "This browser has no speech recognition — use Chrome";
 }
 
 /* ── live data ────────────────────────────────────────── */
@@ -393,13 +794,21 @@ async function refresh(){
     const seg = (n, cls) => Array.from({length:6},(_,i)=>
       `<i class="${i<n?cls:'off'}"></i>`).join("");
     rows($("prov"), s.providers || [], p => {
-      const lvl = p.dead ? 0 : p.healthy ? 6 : 2;
-      const cls = p.dead ? "off" : p.healthy ? "on" : "warn";
-      const label = p.dead ? "OFF" : p.healthy ? "OK"
+      // "flaky" = has failed and never once succeeded. It may be off cooldown
+      // and technically healthy, but calling that OK is how a broken provider
+      // hides behind a green light.
+      const bad = p.dead || p.flaky;
+      const lvl = p.dead ? 0 : p.flaky ? 3 : p.healthy ? 6 : 2;
+      const cls = p.dead ? "off" : (p.flaky || !p.healthy) ? "warn" : "on";
+      const label = p.dead ? "OFF"
+                  : p.flaky ? "FAIL"
+                  : p.healthy ? "OK"
                   : Math.round(p.cooling_for/60) + "M";
-      return `<div class="row"><span class="t">${p.name}</span>` +
+      const col = p.dead ? "#64748b" : bad || !p.healthy ? "#f0a52e" : "#4ade80";
+      const why = p.last_error ? ` title="${p.last_error.replace(/"/g,"&quot;")}"` : "";
+      return `<div class="row"${why}><span class="t">${p.name}</span>` +
              `<span class="bar">${seg(lvl,cls)}</span>` +
-             `<span class="v" style="color:${p.dead?'#64748b':p.healthy?'#4ade80':'#f0a52e'}">${label}</span></div>`;
+             `<span class="v" style="color:${col}">${label}</span></div>`;
     });
 
     lastOK = Date.now();
@@ -413,6 +822,45 @@ async function refresh(){
         `<div class="wxsub">H ${w.high} &middot; L ${w.low}` +
         (w.rain_chance >= 20 ? ` &middot; ${w.rain_chance}% rain` : "") + `</div>`
       : `<div class="wxsub">weather unavailable</div>`;
+
+    // ── money ──
+    const f = s.finance || {};
+    if (f.empty !== false){
+      $("fin").innerHTML = `<div class="wxsub">no transactions loaded</div>`;
+    } else {
+      const m = f.month || {};
+      const money = n => "$" + Math.round(n).toLocaleString();
+      let html = "";
+      if (m.budget){
+        const pct = Math.min(140, m.budget_used_pct || 0);
+        // the white tick marks how far through the month you are, so the bar
+        // answers "am I ahead or behind" rather than just "how much is gone"
+        const dayPct = Math.round(
+          (1 - (m.days_left || 0) / 30) * 100);
+        html += `<div class="gauge">` +
+                `<i class="${m.on_pace===false?'over':''}" style="width:${Math.min(100,pct)}%"></i>` +
+                `<b style="left:${Math.min(99,dayPct)}%"></b></div>` +
+                `<div class="finrow"><span>spent</span>` +
+                `<span>${money(m.spent)} / ${money(m.budget)}</span></div>`;
+      } else {
+        html += `<div class="finrow"><span>spent</span><span>${money(m.spent||0)}</span></div>`;
+      }
+      if (m.projected)
+        html += `<div class="finrow"><span>projected</span>` +
+                `<span style="color:${m.on_pace===false?'#ff5c5c':'var(--txt)'}">` +
+                `${money(m.projected)}</span></div>`;
+      if (f.subscriptions?.length)
+        html += `<div class="finrow"><span>subs &times;${f.subscriptions.length}</span>` +
+                `<span>${money(f.subs_monthly_total)}/mo</span></div>`;
+      const g = f.goal || {};
+      if (g.name){
+        html += `<div class="gauge" style="margin-top:7px">` +
+                `<i style="width:${Math.min(100,g.pct)}%"></i></div>` +
+                `<div class="finrow"><span>${g.name}</span>` +
+                `<span>${g.pct}% &middot; ${money(g.monthly_needed)}/mo</span></div>`;
+      }
+      $("fin").innerHTML = html;
+    }
 
     // Power cells, suit-diagnostics style. Colour is by charge level, and a
     // device that has stopped checking in fades out rather than lying about
@@ -436,7 +884,17 @@ async function refresh(){
     document.documentElement.style.setProperty("--alert",
       overdue ? "255,176,52" : "72,202,255");
   } catch(e){
-    $("off").style.display = "block";
+    // "Can't reach Nova" for a 401 is actively misleading — the server is
+    // running and answering, it just refused us. Saying the wrong thing here
+    // sends you to check whether the process is up instead of noticing the
+    // page was opened without its token.
+    const off = $("off");
+    if (/unauthoris|401/i.test(e.message || "")){
+      off.textContent = "Not signed in — open the link with ?t=… from the terminal";
+    } else {
+      off.textContent = "Can't reach Cass — is the server running?";
+    }
+    off.style.display = "block";
   }
 }
 

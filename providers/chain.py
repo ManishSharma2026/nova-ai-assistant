@@ -92,6 +92,7 @@ class _Slot:
         self.dead = False              # misconfigured; do not retry this run
         self.failures = 0
         self.successes = 0
+        self.last_error = ""           # so the HUD can say WHY, not just "not OK"
 
     @property
     def healthy(self) -> bool:
@@ -110,6 +111,7 @@ class _Slot:
 
     def penalise(self, err: Exception):
         self.failures += 1
+        self.last_error = str(err)[:160]
 
         if isinstance(err, ProviderMisconfigured):
             self.dead = True
@@ -154,7 +156,56 @@ class ChainProvider:
             "cooling_for": round(s.cooling_for),
             "ok": s.successes,
             "failed": s.failures,
+            "last_error": s.last_error,
+            # A slot that failed and then finished a 30s backoff reports
+            # healthy=True, which renders as a confident green OK and hides
+            # the fact that it is the reason you dropped to local.
+            "flaky": s.failures > 0 and s.successes == 0,
         } for s in self.slots]
+
+    def likely_name(self) -> str:
+        """
+        Which provider the next call will probably use.
+
+        Needed because the system prompt has to be built *before* generate()
+        runs, and a 7B local model needs a completely different prompt to a
+        cloud model — short and imperative, or it ignores the persona and
+        falls back to stock-assistant voice. Predicting one call ahead is
+        accurate in every case except the one where the provider dies mid-call,
+        which self-corrects on the next turn.
+        """
+        slots = self.slots
+        if on_battery():
+            slots = ([s for s in self.slots if s.name not in LOCAL]
+                     + [s for s in self.slots if s.name in LOCAL])
+        for s in slots:
+            if s.healthy:
+                return s.name
+        return self.slots[-1].name if self.slots else ""
+
+    def is_local(self) -> bool:
+        return self.likely_name() in LOCAL
+
+    def local_provider(self):
+        """
+        The local provider, loaded, or None.
+
+        Used to run local FIRST for simple questions rather than only as a
+        failover. Returns None if local is unhealthy or cannot be built, so
+        callers can fall straight through to the normal chain.
+        """
+        for s in self.slots:
+            if s.name in LOCAL and s.healthy:
+                try:
+                    return s.load()
+                except Exception:
+                    s.dead = True
+                    return None
+        return None
+
+    def cloud_healthy(self) -> bool:
+        """Is there a cloud provider worth escalating to?"""
+        return any(s.healthy for s in self.slots if s.name not in LOCAL)
 
     # ── the interface everything else uses ────────────────────────────────
 
@@ -208,11 +259,17 @@ class ChainProvider:
             # Note this must also fire on the FIRST request — there is no
             # previous `active` then, but the degradation is just as real.
             if self.on_degrade and slot.name in LOCAL and tried:
-                fell_from = tried[0]
-                if fell_from not in LOCAL and self._announced != slot.name:
+                # Name EVERY cloud provider that failed, not just the first.
+                # Reporting only tried[0] said "gemini is unavailable" when
+                # Gemini and Groq had both died — which reads as "the fallback
+                # never fired" when in fact it fired and also failed. That
+                # sends you debugging the wrong thing.
+                cloud_failed = [n for n in tried if n not in LOCAL]
+                if cloud_failed and self._announced != slot.name:
                     self._announced = slot.name
                     try:
-                        self.on_degrade(fell_from, slot.name, str(last_err or ""))
+                        self.on_degrade(", ".join(cloud_failed), slot.name,
+                                        str(last_err or ""))
                     except Exception:
                         pass
             elif slot.name not in LOCAL:

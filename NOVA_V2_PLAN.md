@@ -235,6 +235,112 @@ If free-tier limits bite or the training-data policy becomes a concern, moving t
 
 ---
 
+## 9. Durability — Cass must not be losable
+
+**Standing requirement, applies to every future change.** Manish raised this
+directly: the assistant and everything that makes him *his* must survive
+accidents, hardware failure, and time.
+
+Nothing is literally undeletable — if every copy is destroyed it is gone. The
+achievable goal is that **no single mistake or failure can lose him**, which is
+a different and reachable bar.
+
+### What must survive, in order of how irreplaceable it is
+
+| Asset | Where it lives | If lost |
+|---|---|---|
+| **LoRA adapter** (once trained) | `train/adapters/` | **Gone forever.** Exists nowhere else on earth. Cannot be re-derived without the original dataset. |
+| **Memory** (`nova_memory.json`) | repo root, gitignored | Years of accumulated facts and episodes. Also the training corpus. |
+| **Persona + character** | `nova_persona.md`, `nova_character.md` | Rewritable, but a real loss of tuning |
+| **`.env`** | repo root, gitignored | Keys are reissuable; annoying, not fatal |
+| **Base model weights** | `~/.ollama/models` | Re-downloadable while Qwen is published — but see below |
+| **Code** | GitHub | Already safe |
+
+The top two are the whole problem. Everything protecting them is currently a
+single copy on one laptop, and every one of them is gitignored precisely so it
+*cannot* be saved by the mechanism that saves the code.
+
+### Rules for future work
+
+1. **Anything gitignored needs a second home.** The gitignore is right — that
+   data must not be public — but "not in git" currently means "one copy".
+2. **Encrypted, versioned, off-machine.** Versioned matters more than it
+   sounds: corruption that syncs is still corruption. Point-in-time recovery,
+   not just a mirror.
+3. **Restore must be tested, not assumed.** A backup nobody has restored is a
+   hypothesis. Target: one command rebuilds Cass on a clean machine.
+4. **Keep the base weights too.** Apache 2.0 means the published copy cannot
+   be retracted, but a fine-tune is bound to the exact base it was trained
+   against. Losing the base can strand the adapter.
+5. **Backups multiply exposure.** More copies of memory is more surface, and
+   this is the assistant that is meant to be unbreachable. Encrypt at rest,
+   key held separately from the backup.
+
+### Not yet built
+
+Deliberately deferred — noted so it does not get lost:
+
+- `backup.py` — encrypted snapshot of memory, persona, adapter, `.env`
+- Scheduled daily local snapshot + weekly off-machine copy
+- `restore.py` and a documented bare-metal recovery drill
+- Multi-device presence (Mac, Dell, cloud) so no one machine is the assistant
+
+## 10. Where things stand — 31 July 2026
+
+Read this first if you are picking the project up cold.
+
+### Working
+
+- **Cass** — named, male, character in `nova_character.md`, background included
+- **qwen2.5:7b local-first.** Tries local for everything except drafting;
+  escalates to cloud only on real failure. `"ask Gemini"` / `"stay local"`
+  override. Every escalation is logged as weighted training data.
+- **Gemini ladder sorts by free QUOTA, not capability** — the newest flash
+  model allows ~20 requests/day, flash-lite ~1,000.
+- **50 tools.** Calendar, Gmail, Sheets, Tasks, Contacts, Drive, location,
+  travel times, files, shell, screen OCR, clipboard, windows, media, and
+  `control_mac` (general AppleScript — drives any scriptable app).
+- **Tool router** cuts ~78% of tool tokens, fails open on anything it does
+  not recognise.
+- **backup.py** — AES-256 encrypted snapshot, safe to commit.
+- **permissions.py** — detects which HOST APP macOS attributes requests to
+  (VS Code vs Terminal), and tests capabilities end to end rather than
+  trusting the permission flag.
+
+### Not finished — in priority order
+
+1. **Interactive confirmation is NOT wired.** `guard.Session` runs with
+   `confirm=None`, so consequential tools — `run_command`, `control_mac`,
+   `trash_file`, `send_message` — execute without asking. Taint tracking and
+   the audit log ARE live. This is the largest open gap: the confirmation
+   layer is the one described everywhere else as "the layer that actually
+   holds", and it currently does not exist in the running system. It needs a
+   browser prompt that blocks until answered, plus a matching path in
+   `server.py`.
+
+2. **Fine-tuning.** Threshold ~150-200 clean real exchanges; check with
+   `python3 -c "import sys;sys.path.insert(0,'train');from build_dataset import load_real;print(len(load_real()))"`.
+   Escalated turns are weighted 3x.
+
+3. **Tailscale + phone.** `./run.sh pair` is written and untested.
+
+4. **Durability (section 9)** — `backup.py` exists, the schedule and a tested
+   restore drill do not.
+
+### Bugs worth not reintroducing
+
+- Tool results must NOT persist in history across turns — the model reads
+  them as "already done" and silently refuses to repeat an action.
+- `player state as string` is unreliable on recent macOS; compare inside
+  AppleScript instead.
+- macOS attributes permissions to the host app. Running from VS Code's
+  terminal means VS Code needs the grant, and it only takes effect after a
+  full quit and relaunch.
+- Never report success from `osascript` exit code alone — it exits 0 while
+  doing nothing. Read the state back.
+- Anything gitignored has exactly one copy. `.bak` files of memory nearly
+  got committed.
+
 ## Open questions
 
 - **Mac agent lifecycle** — always-on launchd daemon, or manual start? Affects how much "anywhere" actually delivers.

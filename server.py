@@ -53,11 +53,66 @@ def brain() -> Brain:
     return _brain
 
 
+# Bad-token attempts per IP. A single shared secret with no lockout can be
+# brute-forced given enough time; this makes that pointless.
+_FAILS: dict[str, list[float]] = {}
+LOCKOUT_AFTER = 8
+LOCKOUT_SECONDS = 300
+
+
+def _too_many(ip: str) -> bool:
+    import time as _t
+
+    now = _t.time()
+    hits = [h for h in _FAILS.get(ip, []) if now - h < LOCKOUT_SECONDS]
+    _FAILS[ip] = hits
+    return len(hits) >= LOCKOUT_AFTER
+
+
+def _note_fail(ip: str) -> None:
+    import time as _t
+
+    _FAILS.setdefault(ip, []).append(_t.time())
+
+
 def check(request: Request, t: str | None = None) -> None:
-    """Bearer header or ?t= query param — the latter so a phone can bookmark."""
+    """
+    Accepts, in order of preference:
+      1. Authorization: Bearer <token>   — never logged, never in history
+      2. Cookie nova_token               — set once, then the URL stays clean
+      3. ?t=<token>                      — first visit only
+
+    The query param is a real weakness: it lands in browser history, server
+    access logs and referrer headers. It is kept only so a phone can be
+    paired by opening one link — after which the cookie takes over and the
+    token should be dropped from the URL.
+    """
+    ip = request.client.host if request.client else "?"
+    if _too_many(ip):
+        raise HTTPException(status_code=429,
+                            detail="too many failed attempts, try later")
+
     auth = request.headers.get("authorization", "")
-    supplied = auth[7:] if auth.lower().startswith("bearer ") else (t or "")
+    supplied = ""
+    if auth.lower().startswith("bearer "):
+        supplied = auth[7:]
+    elif request.cookies.get("nova_token"):
+        supplied = request.cookies["nova_token"]
+    elif t:
+        supplied = t
+
+    if not supplied:
+        # No token at all is "not signed in", NOT a guess. Counting these as
+        # brute-force attempts meant the UI locked itself out: the page polls
+        # /state every few seconds, so opening it without ?t= produced eight
+        # failures in eight seconds and banned the browser for five minutes.
+        # An attacker guessing the secret always supplies something; a person
+        # who opened the bare URL supplies nothing. Only the former is an
+        # attack, and only the former should count.
+        raise HTTPException(status_code=401, detail="not signed in")
+
     if not secrets.compare_digest(supplied, TOKEN):
+        _note_fail(ip)
         raise HTTPException(status_code=401, detail="unauthorised")
 
 
@@ -80,7 +135,8 @@ def ask(request: Request, payload: dict = Body(...), t: str | None = Query(None)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=503)
 
-    return {"answer": answer, "tools": used, "stats": brain().stats}
+    return {"answer": answer, "tools": used, "stats": brain().stats,
+            "route": getattr(brain(), "last_route", {})}
 
 
 @app.get("/state")
@@ -96,10 +152,18 @@ def state(request: Request, t: str | None = Query(None)):
     except Exception:
         wx = {}
 
+    try:
+        import finance
+
+        fin = finance.overview()
+    except Exception:
+        fin = {"empty": True}
+
     prov = getattr(brain().provider, "status", lambda: [])()
     facts = memory.current_facts()
     return {
         "weather": wx,
+        "finance": fin,
         "devices": devices.all_devices(),
         "facts": len(facts),
         "pending": memory.pending(),
@@ -150,6 +214,90 @@ def device_battery(request: Request, payload: dict = Body(...),
     return devices.report(name, int(round(level)),
                           bool(payload.get("charging", False)),
                           payload.get("kind", ""))
+
+
+@app.post("/watch/wake")
+def watch_wake(request: Request, payload: dict = Body(default={}),
+               t: str | None = Query(None)):
+    """
+    A button on your watch face. Apple Shortcuts on watchOS:
+      Get Contents of URL -> POST http://<nova>:8765/watch/wake?t=<token>
+
+    Nothing to install, no developer account. Optionally send text with it:
+      {"text": "what's next"}  behaves exactly like typing that.
+    """
+    check(request, t)
+    text = (payload.get("text") or "").strip()
+    if text:
+        used: list[str] = []
+        answer = brain().ask(text, on_tool=lambda n, a: used.append(n))
+        return {"answer": answer, "tools": used}
+
+    import ui_state
+
+    ui_state.set_flag("hand_control", False)   # placeholder ping
+    return {"ok": True, "listening": True,
+            "note": "wake received — send {'text': ...} to ask something"}
+
+
+@app.get("/watch/pending")
+def watch_pending(request: Request, t: str | None = Query(None)):
+    """
+    What Nova is waiting on you to confirm. The watch polls this so a
+    complication can show 'gym 6pm -> 7pm?' and you answer from your wrist.
+    """
+    check(request, t)
+    items = memory.pending()
+    if not items:
+        return {"pending": False, "text": ""}
+    p = items[0]
+    return {
+        "pending": True,
+        "id": p["id"],
+        "text": f"{p['key']}: {p.get('old') or 'unset'} -> {p['value']}?",
+        "count": len(items),
+    }
+
+
+@app.post("/watch/answer")
+def watch_answer(request: Request, payload: dict = Body(...),
+                 t: str | None = Query(None)):
+    """Yes or no from the wrist. Two Shortcuts, two buttons."""
+    check(request, t)
+    yes = bool(payload.get("yes", True))
+    pid = (payload.get("id") or "").strip()
+
+    if not pid:
+        items = memory.pending()
+        if not items:
+            return {"ok": False, "note": "nothing pending"}
+        pid = items[0]["id"]
+
+    if yes:
+        result = memory.confirm(pid)
+        return {"ok": bool(result), "confirmed": True,
+                "text": f"{result['key']} is now {result['value']}" if result else ""}
+    return {"ok": memory.reject(pid), "confirmed": False}
+
+
+@app.post("/watch/health")
+def watch_health(request: Request, payload: dict = Body(...),
+                 t: str | None = Query(None)):
+    """
+    Heart rate and HRV from the watch, via a Shortcuts automation.
+
+    This is the context signal — elevated heart rate with suppressed HRV is a
+    reasonable stress proxy, and it is what should decide whether Nova
+    interrupts you. Cheaper and more practical than an EEG headband, and you
+    already own it.
+    """
+    check(request, t)
+    import devices
+
+    hr = payload.get("hr")
+    hrv = payload.get("hrv")
+    rec = devices.report_health(hr=hr, hrv=hrv)
+    return {"ok": True, **rec}
 
 
 @app.get("/devices")
@@ -291,25 +439,121 @@ UI_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nova_ui.html
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
+def index(t: str | None = Query(None)):
     """
-    Serves the full orb interface from nova_ui.html, falling back to the
-    plain built-in page if that file is missing. Reading from disk each time
-    means you can edit the UI and just refresh — no restart.
+    Serves the orb interface, reading from disk each time so you can edit the
+    UI and just refresh.
 
-    The page itself is public; every API call it makes still needs the token.
+    If a valid token arrives in the URL, it is moved into an HttpOnly cookie
+    and the page rewrites its own address to drop it — so the secret stops
+    living in browser history after the first visit.
     """
+    from fastapi.responses import HTMLResponse as HR
+
     try:
         with open(UI_FILE, "r", encoding="utf-8") as f:
-            return f.read()
+            body = f.read()
     except Exception:
-        return PAGE
+        body = PAGE
+
+    resp = HR(body)
+    if t and secrets.compare_digest(t, TOKEN):
+        resp.set_cookie("nova_token", TOKEN, httponly=True, samesite="lax",
+                        max_age=60 * 60 * 24 * 365)
+    return resp
 
 
 @app.get("/simple", response_class=HTMLResponse)
 def simple():
     """The minimal page, kept as a fallback if the orb misbehaves on a device."""
     return PAGE
+
+
+@app.get("/workshop", response_class=HTMLResponse)
+def workshop():
+    """
+    Hand-tracked board, served from Nova so it is same-origin — the camera
+    needs localhost or HTTPS, and this way the API token works without CORS.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hand_orb.html")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        raise HTTPException(status_code=404, detail="hand_orb.html not found")
+
+
+@app.get("/manifest.json")
+def manifest():
+    """Makes Add to Home Screen install Nova as a standalone app."""
+    from fastapi.responses import FileResponse
+
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "manifest.json")
+    if not os.path.exists(p):
+        raise HTTPException(status_code=404, detail="manifest missing")
+    return FileResponse(p, media_type="application/manifest+json")
+
+
+@app.get("/icon.svg")
+def icon():
+    from fastapi.responses import FileResponse
+
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.svg")
+    if not os.path.exists(p):
+        raise HTTPException(status_code=404, detail="icon missing")
+    return FileResponse(p, media_type="image/svg+xml")
+
+
+@app.get("/hands.js")
+def hands_js():
+    from fastapi.responses import FileResponse
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hands.js")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="hands.js not found")
+    return FileResponse(path, media_type="application/javascript")
+
+
+@app.get("/say")
+def say(request: Request, text: str = Query(...), t: str | None = Query(None)):
+    """
+    Nova's voice, as audio the browser can play.
+
+    Rendering here rather than using the browser's built-in speech means the
+    phone gets the same Kokoro voice as the laptop. If Kokoro is not installed
+    we return 503 rather than silence, which is the browser's cue to fall back
+    to its own synthesiser — worse sounding, but never mute.
+    """
+    check(request, t)
+    text = (text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text required")
+    if len(text) > 2000:
+        text = text[:2000]
+
+    try:
+        import voice
+        wav = voice.render_wav(text)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"tts unavailable: {e}")
+
+    if not wav:
+        raise HTTPException(status_code=503, detail="no server tts")
+
+    from fastapi.responses import Response
+    return Response(content=wav, media_type="audio/wav",
+                    headers={"Cache-Control": "private, max-age=600"})
+
+
+@app.post("/task/complete")
+def task_complete(request: Request, payload: dict = Body(...),
+                  t: str | None = Query(None)):
+    """Used by the workshop when you throw a task card away."""
+    check(request, t)
+    title = (payload.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="title required")
+    return {"result": nova_tools.t_complete_task(title=title)}
 
 
 if __name__ == "__main__":
@@ -323,7 +567,77 @@ if __name__ == "__main__":
         scheduler.start(brain())
 
     port = int(os.getenv("NOVA_PORT", "8765"))
-    print(f"\n  Nova listening on 0.0.0.0:{port}")
-    print(f"  Phone:  http://<this-machine>:{port}/?t={TOKEN}\n")
+
+    # Print URLs you can actually click. The old line said
+    # "http://<this-machine>:8765/..." — a placeholder nobody can paste, so
+    # copying it lands in the address bar as a search query rather than a page.
+    def _lan_ip() -> str:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        except Exception:
+            return ""
+        finally:
+            s.close()
+
+    def _tailscale_name() -> str:
+        import json as _j
+        import shutil as _sh
+        import subprocess as _sp
+        b = _sh.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        try:
+            r = _sp.run([b, "status", "--json"], capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                return (_j.loads(r.stdout).get("Self", {}).get("DNSName", "") or "").rstrip(".")
+        except Exception:
+            pass
+        return ""
+
+    # What changed, and what macOS is refusing. Both are things you would
+    # otherwise discover by a feature silently not working.
+    try:
+        import changelog
+
+        new = changelog.unread()
+        if new:
+            print(f"\n  {len(new)} update(s) since you last looked:")
+            for e in new:
+                print(f"    · {e['title']}")
+            print("    ./run.sh changes  — details and how to test them")
+    except Exception:
+        pass
+
+    try:
+        import permissions as _perm
+
+        missing = []
+        for name, pane, fn, used_for in _perm.CHECKS:
+            if not pane:
+                continue
+            ok, _ = fn()
+            if not ok:
+                missing.append((name, used_for))
+        if missing:
+            print("\n  ⚠️  macOS is blocking:")
+            for name, used_for in missing:
+                print(f"    · {name:20} so these do nothing: {used_for}")
+            print("    ./run.sh permissions  — check and fix")
+    except Exception:
+        pass
+
+    print(f"\n  Cass is running.\n")
+    print(f"  This Mac:   http://localhost:{port}/?t={TOKEN}")
+    lan = _lan_ip()
+    if lan:
+        print(f"  Same wifi:  http://{lan}:{port}/?t={TOKEN}")
+    ts = _tailscale_name()
+    if ts:
+        print(f"  Anywhere:   http://{ts}:{port}/?t={TOKEN}")
+    else:
+        print(f"  Anywhere:   install Tailscale, then ./run.sh pair")
+    print("\n  The token moves into a cookie on first load and is removed")
+    print("  from the address bar, so it will not sit in your history.\n")
     # 0.0.0.0 so Tailscale can reach it; keep it off public interfaces.
     uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
